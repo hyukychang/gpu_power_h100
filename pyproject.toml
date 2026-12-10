@@ -4,35 +4,33 @@ version = "0.1.0"
 description = "Power-trace capture for GPU workload identification on an H100 NVL"
 readme = "README.md"
 requires-python = ">=3.11,<3.12"
+
+# Everything a plain `uv sync` should give you: capture, alignment, plotting.
+# Together these are about 140 MB, so there is no reason to make them opt-in.
+# `picosdk` is PicoTech's pure-Python wrapper and installs anywhere; it only
+# needs the PicoSDK *shared libraries* at the point a driver module is imported,
+# which is the capture host's concern alone.
 dependencies = [
     # If aeon or anything else numba-backed is ever added, this upper bound has
     # to come down to <2.4: numba still overloads the removed `numpy.trapz`, so
     # its kernels fail to import on numpy 2.4.
     "numpy>=2.2,<3",
     "pandas>=3.0.5",
-]
-
-[project.optional-dependencies]
-# Capture host. `picosdk` is PicoTech's wrapper; the PicoSDK shared libraries
-# also have to be installed system-wide.
-pico = [
+    "scipy>=1.13,<2",
+    "scikit-learn>=1.4,<1.7",
     "matplotlib>=3.11,<4",
     "picosdk",
 ]
 
-# GPU host. torch comes from the cu128 index on Linux, see [tool.uv.sources].
+[project.optional-dependencies]
+# GPU host only. torch alone is 379 MB on macOS and several GB as a cu128 wheel
+# on Linux, which is why this one stays opt-in: the capture host never needs it.
 gpu = [
     "accelerate>=1.2,<2",
     "huggingface-hub>=0.27,<2",
     "safetensors>=0.4,<1",
     "torch>=2.11,<2.12",
     "transformers>=4.47,<6",
-]
-
-# Alignment and, later, classification. Runs anywhere.
-analysis = [
-    "scikit-learn>=1.4,<1.7",
-    "scipy>=1.13,<2",
 ]
 
 [tool.uv.sources]

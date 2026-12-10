@@ -15,12 +15,14 @@ directory assumes a particular host.
 
 ```bash
 make preflight                   # runs check_scope.py on the capture host
-make capture-sh CMD='uv run --extra pico python scripts/check_scope.py'
+make capture-sh CMD='uv run python scripts/check_scope.py'
 ```
 
-`check_scope.py` needs the `pico` extra, which pulls `picosdk` from
-PicoTech's git repository. On Linux it also needs the PicoSDK shared libraries
-installed system-wide.
+`picosdk` is in the base dependencies, so a plain `uv sync` is enough. What it
+does *not* install is the PicoSDK **shared libraries**, which the wrapper loads
+through ctypes — those have to be present system-wide on the capture host.
+Without them `import picosdk` still succeeds and `picosdk.ps2000a` raises
+`CannotFindPicoSDKError`.
 
 ---
 

@@ -234,15 +234,15 @@ name = "gpu-power-h100"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
+    { name = "matplotlib" },
     { name = "numpy" },
     { name = "pandas" },
-]
-
-[package.optional-dependencies]
-analysis = [
+    { name = "picosdk" },
     { name = "scikit-learn" },
     { name = "scipy" },
 ]
+
+[package.optional-dependencies]
 gpu = [
     { name = "accelerate" },
     { name = "huggingface-hub" },
@@ -251,27 +251,23 @@ gpu = [
     { name = "torch", version = "2.11.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "sys_platform == 'linux'" },
     { name = "transformers" },
 ]
-pico = [
-    { name = "matplotlib" },
-    { name = "picosdk" },
-]
 
 [package.metadata]
 requires-dist = [
     { name = "accelerate", marker = "extra == 'gpu'", specifier = ">=1.2,<2" },
     { name = "huggingface-hub", marker = "extra == 'gpu'", specifier = ">=0.27,<2" },
-    { name = "matplotlib", marker = "extra == 'pico'", specifier = ">=3.11,<4" },
+    { name = "matplotlib", specifier = ">=3.11,<4" },
     { name = "numpy", specifier = ">=2.2,<3" },
     { name = "pandas", specifier = ">=3.0.5" },
-    { name = "picosdk", marker = "extra == 'pico'", git = "https://github.com/picotech/picosdk-python-wrappers.git" },
+    { name = "picosdk", git = "https://github.com/picotech/picosdk-python-wrappers.git" },
     { name = "safetensors", marker = "extra == 'gpu'", specifier = ">=0.4,<1" },
-    { name = "scikit-learn", marker = "extra == 'analysis'", specifier = ">=1.4,<1.7" },
-    { name = "scipy", marker = "extra == 'analysis'", specifier = ">=1.13,<2" },
+    { name = "scikit-learn", specifier = ">=1.4,<1.7" },
+    { name = "scipy", specifier = ">=1.13,<2" },
     { name = "torch", marker = "sys_platform == 'linux' and extra == 'gpu'", specifier = ">=2.11,<2.12", index = "https://download.pytorch.org/whl/cu128" },
     { name = "torch", marker = "sys_platform != 'linux' and extra == 'gpu'", specifier = ">=2.11,<2.12" },
     { name = "transformers", marker = "extra == 'gpu'", specifier = ">=4.47,<6" },
 ]
-provides-extras = ["pico", "gpu", "analysis"]
+provides-extras = ["gpu"]
 
 [[package]]
 name = "h11"

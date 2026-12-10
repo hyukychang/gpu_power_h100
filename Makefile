@@ -60,7 +60,7 @@ CAPTURE_DIR ?= ~/gpu_power_h100
 # -- capture host ----------------------------------------------------------
 
 # Is the PicoScope there?
-CMD_SCOPE_CHECK   ?= uv run --extra pico python scripts/check_scope.py
+CMD_SCOPE_CHECK   ?= uv run python scripts/check_scope.py
 
 # Start recording. Must touch ARMED once it is actually recording, and must
 # stop and write power_trace.csv when STOP appears. Until scripts/capture.py

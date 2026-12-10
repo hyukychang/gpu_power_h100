@@ -82,7 +82,7 @@ gpu_power_h100/
 ├─ README.md             this file
 ├─ Previous.md           the RTX findings and the H100 plan
 ├─ config.env.example    copy to config.env and set your hosts
-├─ pyproject.toml        `pico` extra for the capture host, `gpu` for the other
+├─ pyproject.toml        base deps everywhere, `gpu` extra for the GPU host
 ├─ scripts/              every script, flat. See scripts/README.md
 │  ├─ check_scope.py        capture host — is the PicoScope there?
 │  └─ picosdk_runtime.py    capture host — PicoSDK library path helper
@@ -100,30 +100,40 @@ belong in a data archive rather than in git.
 ## Environment
 
 One uv project, one `.venv` per machine, Python 3.11 (pinned in
-`.python-version`). Each machine installs only the extra it needs:
-
-| Machine | Install | Brings |
-|---|---|---|
-| capture host | `uv sync --extra pico` | picosdk, matplotlib |
-| GPU host | `uv sync --extra gpu` | torch (cu128 on Linux), transformers, accelerate |
-| anywhere | `uv sync --extra analysis` | scikit-learn, scipy |
-
-`picosdk` comes from PicoTech's git repository, and the PicoSDK shared libraries
-have to be installed system-wide on the capture host as well.
-
-> **`uv sync` reconciles the environment to exactly the extras you name, and
-> removes everything else.** Running `uv sync --extra pico` here deleted
-> scikit-learn and scipy; on the old rig the same thing silently removed
-> `tensorflow` and later `transformers`, and the failures surfaced much later as
-> unrelated import errors. To *add* one package to a working environment, use
-> `uv pip install <pkg>`, which is additive. Reserve `uv sync` for setting a
-> machine up from scratch.
-
-Combine extras when a machine genuinely needs more than one:
+`.python-version`).
 
 ```bash
-uv sync --extra pico --extra analysis
+uv sync                  # capture host, or a laptop: everything but torch
+uv sync --extra gpu      # GPU host: adds torch, transformers, accelerate
 ```
+
+The base dependencies cover capture, alignment and plotting — numpy, pandas,
+scipy, scikit-learn, matplotlib and `picosdk` — about 140 MB in total, so none
+of it is opt-in. Only `gpu` is an extra, because torch alone is 379 MB on macOS
+and several gigabytes as a cu128 wheel on Linux, and the capture host never
+needs it.
+
+### picosdk: wrapper versus shared libraries
+
+`picosdk` in `uv sync` is PicoTech's **pure-Python wrapper**, pulled from their
+git repository. It installs on any machine. What it does *not* bring is the
+PicoSDK **native shared libraries**, which the wrapper loads through `ctypes`
+at the moment a driver module is imported.
+
+So on a machine without them, `import picosdk` succeeds and
+`from picosdk.ps2000a import ps2000a` raises `CannotFindPicoSDKError`. If
+`scripts/check_scope.py` reports that the driver could not be found, the fix is
+a system package, not a Python one. Those libraries only need to exist on the
+capture host.
+
+### One caution about `uv sync`
+
+**`uv sync` reconciles the environment to exactly the extras you name and
+removes everything else.** On the old rig it silently removed `tensorflow` and
+later `transformers`, and both failures surfaced much later as unrelated import
+errors. To *add* one package to a working environment use `uv pip install
+<pkg>`, which is additive. Reserve `uv sync` for setting a machine up from
+scratch.
 
 ## Getting started
 
@@ -174,7 +184,7 @@ what that command is.
 make sh HOST=gpu     CMD='nvidia-smi'
 make sh HOST=capture CMD='ls -la results'
 make gpu-sh     CMD='python -c "import torch; print(torch.cuda.device_count())"'
-make capture-sh CMD='uv run --extra pico python scripts/check_scope.py'
+make capture-sh CMD='uv run python scripts/check_scope.py'
 
 # one pipeline step at a time
 make capture-start
