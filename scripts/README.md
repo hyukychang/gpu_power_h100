@@ -1,0 +1,115 @@
+# scripts/
+
+Every script, flat, with the machine it belongs to in the table below. The
+Makefile's `CMD_*` variables decide which one runs where, so nothing in this
+directory assumes a particular host.
+
+| Script | Runs on | Status |
+|---|---|---|
+| `check_scope.py` | capture | **present** — confirms the ps2000a driver loads and the 2408B is enumerated |
+| `picosdk_runtime.py` | capture | **present** — helper, puts PicoSDK on the library path. No-op off macOS |
+| `capture.py` | capture | planned — record a trace, honour the ARMED/STOP handshake |
+| `signature.py` | gpu | planned — the sync burst pattern |
+| `workload.py` | gpu | planned — the measured workload |
+| `align.py` | anywhere | planned — join the trace with the workload log |
+
+```bash
+make preflight                   # runs check_scope.py on the capture host
+make capture-sh CMD='uv run --extra pico python scripts/check_scope.py'
+```
+
+`check_scope.py` needs the `pico` extra, which pulls `picosdk` from
+PicoTech's git repository. On Linux it also needs the PicoSDK shared libraries
+installed system-wide.
+
+---
+
+## capture.py — what it has to get right
+
+**Touch `ARMED` only after the driver has accepted the timebase.** The
+orchestration blocks on that file so the scope is provably recording before the
+first signature burst. Arming late silently truncates the sync marker and makes
+the session unalignable.
+
+**Stop early when `STOP` appears** rather than always running the full
+duration. The caller sizes the window generously on purpose.
+
+**Write `power_trace.csv` last, and atomically.** `make capture-stop` waits for
+that file to exist as its completion signal, so a half-written file reads as a
+finished one.
+
+**Take every sensor parameter as an argument.** Never rely on argparse
+defaults. On the RTX rig they are set for a different sensor and once produced a
+424-million-sample capture, because the default rate was 100 kHz rather than
+1 kHz. The clamp on the H100 has been reworked, so its zero point and
+sensitivity are not assumed to match the RTX values either.
+
+### Columns
+
+Only `adc_count` is measured. Everything else follows from it plus constants
+that belong in a sidecar next to the CSV:
+
+```
+sensor_voltage_v = adc_count × (input_range_v / 32512) − analog_offset_v
+current_a        = (sensor_voltage_v − zero_current_voltage_v) / sensitivity
+                   × direction / primary_turns
+power_w          = current_a × supply_voltage_v
+time_s           = row index × sample_interval_seconds
+```
+
+Verified lossless on the RTX traces to within 5e-10 W. Storing `adc_count` as
+int16 plus those constants is also roughly 270× smaller than writing the derived
+columns as text, which matters at these volumes.
+
+---
+
+## signature.py — also the sensor test
+
+Three short GPU bursts then one long one, with idle gaps. The asymmetry is the
+point: a uniform pattern could be mistaken for a periodic training loop, while
+"short short short long" fixes the direction and cannot match at the wrong
+offset.
+
+Each burst should be a large matmul bracketed by `torch.cuda.synchronize()` so
+its edges are sharp. A burst that trails off is an edge the matcher has to guess.
+
+Run on its own with the capture armed, this answers the question currently
+blocking the rig: **if the bursts do not appear in the trace, the clamp is not
+reading the GPU current.** See `Previous.md` §4.
+
+---
+
+## workload.py
+
+One cell per session keeps the mapping from trace to label unambiguous. Axes
+that matter: model, mode, batch size, sequence length, precision, and for
+training the optimiser, gradient accumulation and gradient checkpointing.
+
+Appends to `workload_intervals.jsonl`, one JSON object per event, each with a
+`unix_time`. Written incrementally so a crash still leaves what ran usable.
+**This file is the only thing that labels the trace.**
+
+---
+
+## align.py
+
+Input is one session directory holding both halves:
+
+```
+results/<session>/
+├─ power_trace.csv            from the capture host
+└─ workload_intervals.jsonl   from the GPU host
+```
+
+The GPU host's timestamps and the capture start give a coarse estimate — good to
+a few milliseconds with healthy NTP, enough to narrow the search. Inside that
+window, cross-correlating the known burst pattern gives the real offset, and
+that part does not depend on the clocks at all.
+
+Output: `alignment.json` with the offset and a match score, and `intervals.csv`
+with each phase as trace sample indices.
+
+**The match score is not optional.** A low score means the capture armed late,
+the clamp is not coupled, or the clocks drifted past the search window. All
+three produce a trace that looks fine and would be labelled wrongly, and every
+downstream conclusion rests on those labels.

@@ -221,3 +221,14 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ---------------------------------------------------------------------------
+# Project
+# ---------------------------------------------------------------------------
+
+# Per-machine hosts and paths. Copy config.env.example and edit.
+config.env
+
+# Captured sessions. Power traces are large and are not regenerable, so they
+# belong in the data archive rather than in git.
+results/
