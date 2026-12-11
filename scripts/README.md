@@ -8,7 +8,7 @@ directory assumes a particular host.
 |---|---|---|
 | `check_scope.py` | capture | **present** — confirms the ps2000a driver loads and the 2408B is enumerated |
 | `picosdk_runtime.py` | capture | **present** — helper, puts PicoSDK on the library path. No-op off macOS |
-| `run_session.sh` | capture | **present** — one session: log start, run the workload on the GPU host over ssh, log end, write `DONE`. Started detached by `make start` |
+| `run_session.sh` | capture | **present** — one session: log start, run the workload on the GPU host over ssh, log end, write `DONE`. Started detached by `make start`, which passes `GPU_HOST`, `GPU_DIR` and `WORKLOAD`; it has no defaults |
 | `dummy_workload.py` | gpu | **present** — stand-in workload, standard library only, about 60 s. `--exit-code` tests failures |
 | `capture.py` | capture | planned — record a trace, honour the ARMED/STOP handshake |
 | `signature.py` | gpu | planned — the sync burst pattern |
@@ -16,7 +16,7 @@ directory assumes a particular host.
 | `align.py` | anywhere | planned — join the trace with the workload log |
 
 ```bash
-make capture CMD='uv run python scripts/check_scope.py'
+make capture CMD='~/.local/bin/uv run --no-sync python scripts/check_scope.py'
 ```
 
 `picosdk` is in the base dependencies, so a plain `uv sync` is enough. What it
