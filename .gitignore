@@ -232,3 +232,6 @@ config.env
 # Captured sessions. Power traces are large and are not regenerable, so they
 # belong in the data archive rather than in git.
 results/
+
+.DS_Store
+docs/
