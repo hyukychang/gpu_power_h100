@@ -1,34 +1,27 @@
-"""Sensor test for the H100 clamp: idle, then three long bursts of full load.
+"""Sensor test for the H100 clamp: idle, then on/off bursts of GPU load.
 
 Standalone: needs only PyTorch with CUDA, nothing else from this repository.
 
-    python burst.py                 # every visible GPU
-    CUDA_VISIBLE_DEVICES=0 python burst.py
+    python burst.py                                   # every GPU, full load, 3 x 10 s
+    python burst.py --gpus 0 --size 4096 --load 0.3 --lead 5 --on 2 --off 2 --cycles 15
 
-Timeline (about 80 s):
+--load sets how hard each burst is: within every 100 ms slice of an "on" phase
+the GPUs compute for load x 100 ms and sleep for the rest. Below 1.0 that
+leaves room for anyone else sharing the card.
 
-    0-20 s   idle              warm-up matmul only, so allocation is not in a burst
-    20-30 s  burst 0  full load on every GPU
-    30-40 s  idle
-    40-50 s  burst 1
-    50-60 s  idle
-    60-70 s  burst 2
-    70-80 s  idle, then exit
+A light, regular rhythm is meant to be found by folding the trace on its
+period (scripts/fold_trace.py); a full-load burst should be visible by eye.
 
-The clamp reads the SUM of all cards it encircles, so every GPU is loaded at
-once. Each line starts with a UNIX timestamp, so the bursts can be matched to
-the trace afterwards. The TFLOP/s printed per burst proves the load happened.
+The clamp reads the SUM of all cards it encircles. Each line starts with a
+UNIX timestamp, so the bursts can be matched to the trace afterwards.
 """
 
+import argparse
 import time
 
 import torch
 
-IDLE_LEAD_S = 20
-BURST_S = 10
-GAP_S = 10
-BURSTS = 3
-N = 8192  # bf16 8192x8192 matmul: about 1.1 TFLOP each
+SLICE_S = 0.1
 
 
 def log(msg: str) -> None:
@@ -36,37 +29,52 @@ def log(msg: str) -> None:
 
 
 def main() -> None:
+    p = argparse.ArgumentParser(description="On/off GPU load for the clamp test.")
+    p.add_argument("--gpus", default="all", help="'all' or a list such as 0 or 0,1")
+    p.add_argument("--size", type=int, default=8192, help="bf16 matrix size N")
+    p.add_argument("--load", type=float, default=1.0, help="busy fraction in a burst, 0-1")
+    p.add_argument("--lead", type=float, default=20, help="idle seconds before the first burst")
+    p.add_argument("--on", type=float, default=10, help="seconds per burst")
+    p.add_argument("--off", type=float, default=10, help="idle seconds after each burst")
+    p.add_argument("--cycles", type=int, default=3)
+    a = p.parse_args()
+    if not 0 < a.load <= 1:
+        raise SystemExit("--load must be in (0, 1]")
     if not torch.cuda.is_available():
         raise SystemExit("CUDA is not available")
 
-    devs = [torch.device(f"cuda:{i}") for i in range(torch.cuda.device_count())]
-    names = ", ".join(torch.cuda.get_device_name(d) for d in devs)
-    log(f"gpus={len(devs)} [{names}]")
+    ids = range(torch.cuda.device_count()) if a.gpus == "all" else map(int, a.gpus.split(","))
+    devs = [torch.device(f"cuda:{i}") for i in ids]
+    names = ", ".join(f"{d.index}:{torch.cuda.get_device_name(d)}" for d in devs)
+    log(
+        f"gpus=[{names}] size={a.size} load={a.load} lead={a.lead} "
+        f"on={a.on} off={a.off} cycles={a.cycles} period={a.on + a.off}"
+    )
 
-    mats = [torch.randn(N, N, device=d, dtype=torch.bfloat16) for d in devs]
-    for m in mats:  # warm-up so cuBLAS setup does not land inside burst 0
+    mats = [torch.randn(a.size, a.size, device=d, dtype=torch.bfloat16) for d in devs]
+    sync = lambda: [torch.cuda.synchronize(d) for d in devs]  # noqa: E731
+    for m in mats:  # warm-up so cuBLAS setup does not land inside the first burst
         m @ m
-    for d in devs:
-        torch.cuda.synchronize(d)
+    sync()
 
-    log(f"idle {IDLE_LEAD_S} s")
-    time.sleep(IDLE_LEAD_S)
-
-    for i in range(BURSTS):
+    time.sleep(a.lead)
+    for i in range(a.cycles):
         log(f"burst {i} on")
         start = time.time()
         count = 0
-        while time.time() - start < BURST_S:
-            for m in mats:
-                m @ m
-            for d in devs:
-                torch.cuda.synchronize(d)  # sharp edges: the burst ends when the work does
-            count += 1
+        while time.time() - start < a.on:
+            slice_end = time.time() + SLICE_S
+            busy_end = time.time() + SLICE_S * a.load
+            while time.time() < busy_end:
+                for m in mats:
+                    m @ m
+                sync()  # sharp edges: the work ends when the clock says so
+                count += 1
+            time.sleep(max(0.0, slice_end - time.time()))
         elapsed = time.time() - start
-        tflops = count * len(devs) * 2 * N**3 / elapsed / 1e12
-        log(f"burst {i} off  {tflops:.0f} TFLOP/s total")
-        time.sleep(GAP_S)
-
+        tflops = count * len(devs) * 2 * a.size**3 / elapsed / 1e12
+        log(f"burst {i} off  {tflops:.1f} TFLOP/s average over the burst")
+        time.sleep(a.off)
     log("done")
 
 
