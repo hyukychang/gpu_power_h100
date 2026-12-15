@@ -639,32 +639,24 @@ def capture_power_to_csv(
 
 
 def _build_parser() -> argparse.ArgumentParser:
+    # Every scope and sensor setting is required on the command line. The old
+    # defaults (100 kHz, 1 V range, 5 V supply) belonged to the RTX rig and once
+    # produced a 424-million-sample capture; the Makefile passes all of these
+    # from config.mk, so a missing one should fail here rather than be guessed.
     parser = argparse.ArgumentParser(
         description="Capture an HSTS016L waveform with a PicoScope 2408B."
     )
     parser.add_argument("--output", required=True, help="Output CSV path")
-    parser.add_argument(
-        "--sampling-frequency-hz",
-        type=float,
-        default=DEFAULT_SAMPLING_FREQUENCY_HZ,
-    )
-    parser.add_argument("--duration-seconds", type=float, default=10.0)
-    parser.add_argument("--channel", choices=tuple("ABCD"), default="A")
-    parser.add_argument("--input-range", choices=tuple(_RANGE_NAMES), default="1V")
-    parser.add_argument("--analog-offset-v", type=float, default=-2.5)
-    parser.add_argument(
-        "--zero-current-voltage-v",
-        type=float,
-        default=DEFAULT_ZERO_CURRENT_VOLTAGE_V,
-    )
-    parser.add_argument(
-        "--sensor-sensitivity-v-per-a",
-        type=float,
-        default=DEFAULT_SENSOR_SENSITIVITY_V_PER_A,
-    )
-    parser.add_argument("--supply-voltage-v", type=float, default=5.0)
-    parser.add_argument("--current-direction", type=int, choices=(-1, 1), default=1)
-    parser.add_argument("--primary-turns", type=int, default=1)
+    parser.add_argument("--sampling-frequency-hz", type=float, required=True)
+    parser.add_argument("--duration-seconds", type=float, required=True)
+    parser.add_argument("--channel", choices=tuple("ABCD"), required=True)
+    parser.add_argument("--input-range", choices=tuple(_RANGE_NAMES), required=True)
+    parser.add_argument("--analog-offset-v", type=float, required=True)
+    parser.add_argument("--zero-current-voltage-v", type=float, required=True)
+    parser.add_argument("--sensor-sensitivity-v-per-a", type=float, required=True)
+    parser.add_argument("--supply-voltage-v", type=float, required=True)
+    parser.add_argument("--current-direction", type=int, choices=(-1, 1), required=True)
+    parser.add_argument("--primary-turns", type=int, required=True)
     parser.add_argument("--overwrite", action="store_true")
     return parser
 

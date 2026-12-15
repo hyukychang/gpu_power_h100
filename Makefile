@@ -9,6 +9,11 @@
 #   make start                start a session on the capture host; returns at once
 #   make wait SESSION=<id>    block until that session is DONE, then show it
 #   make status               latest events of every session on the capture host
+#   make sensor-test          scope records while GPU_HOST runs burst.py; plots
+#                             and folds it, copies results/<SESSION>_sensor/ here
+#   make work_capture CMD='uv run python scripts/x.py --args' [CAPTURE_S=120]
+#                             run CMD on GPU_HOST while CAPTURE_HOST records;
+#                             copies results/<SESSION>_work/ here
 #
 #   make                      hostname and pwd on both hosts
 #   make mkdir-tmp / rm-tmp   create / remove tmp/ on both hosts
@@ -24,44 +29,21 @@
 #   GPU_HOST      runs WORKLOAD from GPU_DIR.
 #
 # Every recipe is plain ssh, so this runs with the GNU Make 3.81 that ships
-# with macOS.
+# with macOS. Settings are in defaults.mk; override them in config.mk.
 
-# ==========================================================================
-# EDIT HERE. Hosts, paths and the workload live only in this block; the
-# scripts get them from here. Any of them can also be set for a single run:
-#
-#     make run GPU_HOST=ut-h100
-# ==========================================================================
+# --------------------------------------------------------------------------
+# Settings: defaults.mk (shared, tracked), then config.mk (yours, gitignored).
+# Nothing below this line should need editing.
+# --------------------------------------------------------------------------
+include defaults.mk
+-include config.mk
 
-# ssh aliases. GPU_HOST must exist in the ~/.ssh/config of BOTH this machine
-# and CAPTURE_HOST, because the capture host connects to it on its own. On the
-# capture host that entry also needs ControlMaster/ControlPersist, so that
-# `make auth` can leave a connection open for the sessions to reuse.
-GPU_HOST     = ut-rtx
-CAPTURE_HOST = ut-linux
-
-# Repo checkout on each host. Leave a leading ~ as it is: each host expands it
-# to its own home.
-GPU_DIR      = ~/work/gpu_power_h100
-CAPTURE_DIR  = ~/work/gpu_power_h100
-
-# uv, by full path: a command sent over ssh never reaches the line in
-# ~/.bashrc that puts ~/.local/bin on PATH. This is where the installer puts it.
-UV           = ~/.local/bin/uv
-
-# What `make sync` installs on GPU_HOST on top of the base dependencies.
-# Empty for now; --extra gpu once a workload needs torch.
-GPU_EXTRAS   =
-
-# What GPU_HOST runs during a session, from GPU_DIR. --no-sync means a session
-# never changes the environment, only `make sync` does; without a .venv, uv
-# makes an empty one and anything beyond the standard library fails to import.
-WORKLOAD     = $(UV) run --no-sync python scripts/dummy_workload.py --seconds 60
-
-# Quoting: CMD travels inside "..." so it may not contain " or $. WORKLOAD and
-# GPU_DIR travel inside '...' within that, so they may not contain ' either.
-
-# ==========================================================================
+# Built from the settings so every scope and sensor value is passed explicitly.
+CAPTURE_ARGS = --sampling-frequency-hz $(SAMPLE_HZ) --channel $(SCOPE_CHANNEL) \
+	--input-range $(INPUT_RANGE) --analog-offset-v $(ANALOG_OFFSET_V) \
+	--zero-current-voltage-v $(ZERO_CURRENT_V) --sensor-sensitivity-v-per-a $(SENSITIVITY_V_PER_A) \
+	--supply-voltage-v $(SUPPLY_V) --current-direction $(CURRENT_DIRECTION) \
+	--primary-turns $(PRIMARY_TURNS)
 
 # LogLevel=ERROR hides the login banner each connection would print.
 SSH = ssh -o LogLevel=ERROR
@@ -69,7 +51,7 @@ SSH = ssh -o LogLevel=ERROR
 # A fresh id per make invocation, so `make run` uses one id for start and wait.
 SESSION := $(shell date -u +%Y%m%dT%H%M%SZ)
 
-.PHONY: hello mkdir-tmp rm-tmp gpu capture pull sync check auth run start wait status
+.PHONY: hello mkdir-tmp rm-tmp gpu capture pull sync check auth run start wait status sensor-test work_capture
 
 hello:
 	$(SSH) $(GPU_HOST) "cd $(GPU_DIR) && hostname && pwd"
@@ -131,6 +113,15 @@ auth:
 # Prerequisites run left to right: start first, then wait.
 run: start wait
 
+# Every session writes into one folder, the same on the capture host and here:
+#   results/<SESSION>_run/      make run / start / wait
+#   results/<SESSION>_sensor/   make sensor-test
+#   results/<SESSION>_work/     make work_capture
+# Fixed file names inside (trace.csv, workload.log, ...), so tools take a folder.
+RUN_DIR    = results/$(SESSION)_run
+SENSOR_DIR = results/$(SESSION)_sensor
+WORK_DIR   = results/$(SESSION)_work
+
 # GPU_HOST, GPU_DIR and WORKLOAD go to run_session.sh as environment
 # variables; it has no defaults of its own. Only the ( ... & ) part runs in
 # the background, so a wrong CAPTURE_DIR or a script not pulled yet fails
@@ -138,19 +129,87 @@ run: start wait
 start:
 	$(SSH) $(CAPTURE_HOST) "cd $(CAPTURE_DIR) && test -f scripts/run_session.sh || \
 		{ echo 'no scripts/run_session.sh in $(CAPTURE_DIR) on $(CAPTURE_HOST) -- make pull?' >&2; exit 1; }; \
-		mkdir -p results/$(SESSION) && \
+		mkdir -p $(RUN_DIR) && \
 		(GPU_HOST=$(GPU_HOST) GPU_DIR='$(GPU_DIR)' WORKLOAD='$(WORKLOAD)' \
-		nohup bash scripts/run_session.sh $(SESSION) > results/$(SESSION)/session.log 2>&1 < /dev/null &)"
-	@echo "-- session $(SESSION) started on $(CAPTURE_HOST); $(GPU_HOST) runs: $(WORKLOAD)"
+		nohup bash scripts/run_session.sh $(SESSION)_run > $(RUN_DIR)/session.log 2>&1 < /dev/null &)"
+	@echo "-- session $(SESSION) started on $(CAPTURE_HOST) in $(RUN_DIR); $(GPU_HOST) runs: $(WORKLOAD)"
 
 # Ctrl-C only stops the waiting. The session keeps running on the capture
 # host; pick it up again with `make wait SESSION=<id>`. Fails unless DONE is 0,
 # so a failed workload shows up as a failed make.
 wait:
-	@$(SSH) $(CAPTURE_HOST) "test -d $(CAPTURE_DIR)/results/$(SESSION)" || { echo "no session $(SESSION) on $(CAPTURE_HOST); use make wait SESSION=<id>"; exit 2; }
+	@$(SSH) $(CAPTURE_HOST) "test -d $(CAPTURE_DIR)/$(RUN_DIR)" || { echo "no $(RUN_DIR) on $(CAPTURE_HOST); use make wait SESSION=<id>"; exit 2; }
 	@echo "-- waiting for $(SESSION) to finish"
-	@until $(SSH) $(CAPTURE_HOST) "test -f $(CAPTURE_DIR)/results/$(SESSION)/DONE"; do sleep 5; done
-	@$(SSH) $(CAPTURE_HOST) "cd $(CAPTURE_DIR)/results/$(SESSION) && echo '== events.log' && cat events.log && echo '== workload.log' && cat workload.log && grep -qx 0 DONE"
+	@until $(SSH) $(CAPTURE_HOST) "test -f $(CAPTURE_DIR)/$(RUN_DIR)/DONE"; do sleep 5; done
+	@$(SSH) $(CAPTURE_HOST) "cd $(CAPTURE_DIR)/$(RUN_DIR) && echo '== events.log' && cat events.log && echo '== workload.log' && cat workload.log && grep -qx 0 DONE"
 
 status:
 	$(SSH) $(CAPTURE_HOST) "cd $(CAPTURE_DIR) && tail -n +1 results/*/events.log | tail -n 20"
+
+# --------------------------------------------------------------------------
+# Sensor test: does the clamp see a load we switch on and off?
+#
+#   1. Write config.txt (this run's settings) into SENSOR_DIR here.
+#   2. CAPTURE_HOST records CAPTURE_S seconds into SENSOR_DIR, in the background.
+#   3. GPU_HOST runs burst.py with BURST_ARGS; its output, with the UNIX time of
+#      every burst, is saved here as workload.log. That file is what labels
+#      the trace.
+#   4. Once capture.log says CSV:, put config.txt and workload.log next to
+#      the trace on the capture host, plot (bursts shaded) and fold there, and
+#      copy the whole folder back here.
+#
+#   SENSOR_DIR/  config.txt  trace.csv  trace.meta.json  capture.log
+#                workload.log  plot.png  fold.png
+#
+# A real signal shows a much larger peak-to-peak on the drive period than on
+# the control period.
+# --------------------------------------------------------------------------
+
+sensor-test:
+	mkdir -p $(SENSOR_DIR)
+	printf '%s\n' "session      $(SESSION)" "gpu_host     $(GPU_HOST)" "capture_host $(CAPTURE_HOST)" \
+		"capture_s    $(CAPTURE_S)" "capture_args $(CAPTURE_ARGS)" \
+		"burst_args   $(BURST_ARGS)" "burst_period $(BURST_PERIOD)" > $(SENSOR_DIR)/config.txt
+	$(SSH) $(CAPTURE_HOST) "cd $(CAPTURE_DIR) && mkdir -p $(SENSOR_DIR) && (nohup $(UV) run --no-sync python scripts/power_capture.py --output $(SENSOR_DIR)/trace.csv --duration-seconds $(CAPTURE_S) $(CAPTURE_ARGS) > $(SENSOR_DIR)/capture.log 2>&1 < /dev/null &)"
+	@echo "-- capture armed for $(CAPTURE_S) s; starting the load in 5 s"
+	sleep 5
+	$(SSH) $(GPU_HOST) "cd $(GPU_DIR) && $(UV) run --no-sync python scripts/burst.py $(BURST_ARGS)" 2>&1 | tee $(SENSOR_DIR)/workload.log
+	@echo "-- load done; waiting for the capture to finish"
+	@until $(SSH) $(CAPTURE_HOST) "grep -q '^CSV:' $(CAPTURE_DIR)/$(SENSOR_DIR)/capture.log"; do sleep 5; done
+	scp -q -o LogLevel=ERROR $(SENSOR_DIR)/config.txt $(SENSOR_DIR)/workload.log "$(CAPTURE_HOST):$(CAPTURE_DIR)/$(SENSOR_DIR)/"
+	$(SSH) $(CAPTURE_HOST) "cd $(CAPTURE_DIR) && cat $(SENSOR_DIR)/capture.log && $(UV) run --no-sync python scripts/plot_trace.py $(SENSOR_DIR) && $(UV) run --no-sync python scripts/fold_trace.py $(SENSOR_DIR) --period $(BURST_PERIOD)"
+	scp -q -o LogLevel=ERROR "$(CAPTURE_HOST):$(CAPTURE_DIR)/$(SENSOR_DIR)/*" $(SENSOR_DIR)/
+	@echo "-- done: $(SENSOR_DIR)"; ls -1 $(SENSOR_DIR)
+
+# --------------------------------------------------------------------------
+# Any workload, captured:  make work_capture CMD='uv run python scripts/x.py --args'
+#
+# Same flow as sensor-test, with CMD in place of burst.py. CMD runs on GPU_HOST
+# from GPU_DIR with ~/.local/bin on PATH, so a plain `uv` works there (prefer
+# `uv run --no-sync`: a session should not change the environment).
+#
+# The capture is a fixed CAPTURE_S window started 5 s before CMD, so CAPTURE_S
+# must cover torch start-up plus the whole run. workload.log brackets CMD with
+# "<unix> workload start" and "<unix> workload end exit=N" from GPU_HOST's own
+# clock; plot.png draws both, and plot_trace.py warns when the window was too
+# short. A failing CMD does not stop the target: the capture is still saved.
+#
+#   WORK_DIR/  config.txt  trace.csv  trace.meta.json  capture.log
+#              workload.log  plot.png
+# --------------------------------------------------------------------------
+
+work_capture:
+	@test -n "$(CMD)" || { echo "usage: make work_capture CMD='uv run python scripts/x.py --args' [CAPTURE_S=120]"; exit 2; }
+	mkdir -p $(WORK_DIR)
+	printf '%s\n' "session      $(SESSION)" "gpu_host     $(GPU_HOST)" "capture_host $(CAPTURE_HOST)" \
+		"capture_s    $(CAPTURE_S)" "capture_args $(CAPTURE_ARGS)" "cmd          $(CMD)" > $(WORK_DIR)/config.txt
+	$(SSH) $(CAPTURE_HOST) "cd $(CAPTURE_DIR) && mkdir -p $(WORK_DIR) && (nohup $(UV) run --no-sync python scripts/power_capture.py --output $(WORK_DIR)/trace.csv --duration-seconds $(CAPTURE_S) $(CAPTURE_ARGS) > $(WORK_DIR)/capture.log 2>&1 < /dev/null &)"
+	@echo "-- capture armed for $(CAPTURE_S) s; starting CMD on $(GPU_HOST) in 5 s"
+	sleep 5
+	$(SSH) $(GPU_HOST) "cd $(GPU_DIR) && export PATH=$(dir $(UV)):\$$PATH && echo \$$(date +%s.%N) workload start host=\$$(hostname) && ( $(CMD) ); rc=\$$?; echo \$$(date +%s.%N) workload end exit=\$$rc" 2>&1 | tee $(WORK_DIR)/workload.log
+	@echo "-- CMD done; waiting for the capture to finish"
+	@until $(SSH) $(CAPTURE_HOST) "grep -q '^CSV:' $(CAPTURE_DIR)/$(WORK_DIR)/capture.log"; do sleep 5; done
+	scp -q -o LogLevel=ERROR $(WORK_DIR)/config.txt $(WORK_DIR)/workload.log "$(CAPTURE_HOST):$(CAPTURE_DIR)/$(WORK_DIR)/"
+	$(SSH) $(CAPTURE_HOST) "cd $(CAPTURE_DIR) && cat $(WORK_DIR)/capture.log && $(UV) run --no-sync python scripts/plot_trace.py $(WORK_DIR)"
+	scp -q -o LogLevel=ERROR "$(CAPTURE_HOST):$(CAPTURE_DIR)/$(WORK_DIR)/*" $(WORK_DIR)/
+	@echo "-- done: $(WORK_DIR)"; ls -1 $(WORK_DIR)

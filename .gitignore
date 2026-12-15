@@ -228,6 +228,8 @@ __marimo__/
 
 # Per-machine hosts and paths. Copy config.env.example and edit.
 config.env
+# Personal Makefile overrides; team defaults are in defaults.mk.
+config.mk
 
 # Captured sessions. Power traces are large and are not regenerable, so they
 # belong in the data archive rather than in git.

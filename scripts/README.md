@@ -1,19 +1,24 @@
 # scripts/
 
 Every script, flat, with the machine it belongs to in the table below. The
-Makefile's `CMD_*` variables decide which one runs where, so nothing in this
-directory assumes a particular host.
+Makefile decides which one runs where and passes every host, path and setting,
+so nothing in this directory assumes a particular host. A script that runs on a
+host must be pushed and pulled (`make pull`) before a change takes effect.
 
 | Script | Runs on | Status |
 |---|---|---|
+| `power_capture.py` | capture | **present** — fixed-window block capture to `trace.csv` + `trace.meta.json`. Copied from the RTX repository. Every scope and sensor argument is required (the old defaults were 100 kHz and 5 V); the Makefile passes them all from `defaults.mk` |
 | `check_scope.py` | capture | **present** — confirms the ps2000a driver loads and the 2408B is enumerated |
 | `picosdk_runtime.py` | capture | **present** — helper, puts PicoSDK on the library path. No-op off macOS |
-| `run_session.sh` | capture | **present** — one session: log start, run the workload on the GPU host over ssh, log end, write `DONE`. Started detached by `make start`, which passes `GPU_HOST`, `GPU_DIR` and `WORKLOAD`; it has no defaults |
-| `dummy_workload.py` | gpu | **present** — stand-in workload, standard library only, about 60 s. `--exit-code` tests failures |
-| `capture.py` | capture | planned — record a trace, honour the ARMED/STOP handshake |
+| `plot_trace.py` | capture / anywhere | **present** — `plot.png` from a session folder, with workload and burst intervals from `workload.log`; warns when the capture missed part of the workload |
+| `fold_trace.py` | capture / anywhere | **present** — folds a trace on the burst period against a control period, `fold.png` |
+| `burst.py` | gpu | **present** — standalone (torch only) on/off GPU load: `--gpus --size --load --lead --on --off --cycles` |
+| `run_session.sh` | capture | **present** — one `make run` session: log start, run the workload on the GPU host over ssh, log end, write `DONE`. Gets `GPU_HOST`, `GPU_DIR`, `WORKLOAD` from the Makefile; no defaults |
+| `dummy_workload.py` | gpu | **present** — sleeps, no GPU use; tests the `make run` plumbing only. `--exit-code` tests failures |
+| `capture.py` | capture | planned — streaming capture that stops on a STOP file, replacing the fixed window |
 | `signature.py` | gpu | planned — the sync burst pattern |
 | `workload.py` | gpu | planned — the measured workload |
-| `align.py` | anywhere | planned — join the trace with the workload log |
+| `align.py` | anywhere | planned — join the trace with the workload log, with a match score |
 
 ```bash
 make capture CMD='~/.local/bin/uv run --no-sync python scripts/check_scope.py'
