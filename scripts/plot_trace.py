@@ -7,7 +7,8 @@ Given a session folder that also holds trace.meta.json and workload.log, the
 workload's own UNIX timestamps are drawn onto the trace:
 
     <unix> workload start ...  /  <unix> workload end ...   (make work_capture)
-    <unix> burst N on          /  <unix> burst N off ...    (burst.py)
+    <unix> burst N on          /  <unix> burst N off ...    (burst.py, workload.py signature)
+    <unix> measure start       /  <unix> measure end ...    (workload.py measured region)
 
 and a warning is printed if the capture did not cover the whole workload,
 which is what a too-short CAPTURE_S looks like.
@@ -32,7 +33,12 @@ def read_marks(folder: Path) -> dict | None:
         return None
     m = json.loads(meta.read_text())
     t0 = datetime.fromisoformat(m["capture_started_utc"]).timestamp()
-    marks = {"window": m["capture_window_seconds"], "workload": [None, None], "bursts": []}
+    marks = {
+        "window": m["capture_window_seconds"],
+        "workload": [None, None],
+        "bursts": [],
+        "measure": [None, None],
+    }
     burst_on = {}
     for line in log.read_text().splitlines():
         parts = line.split()
@@ -44,9 +50,18 @@ def read_marks(folder: Path) -> dict | None:
             marks["workload"][0] = t
         elif parts[1:3] == ["workload", "end"]:
             marks["workload"][1] = t
+        elif parts[1:3] == ["measure", "start"]:
+            marks["measure"][0] = t
+        elif parts[1:3] == ["measure", "end"]:
+            marks["measure"][1] = t
         elif len(parts) >= 4 and parts[1] == "burst" and parts[3] == "on":
             burst_on[parts[2]] = t
-        elif len(parts) >= 4 and parts[1] == "burst" and parts[3] == "off" and parts[2] in burst_on:
+        elif (
+            len(parts) >= 4
+            and parts[1] == "burst"
+            and parts[3] == "off"
+            and parts[2] in burst_on
+        ):
             marks["bursts"].append((burst_on.pop(parts[2]), t))
     return marks
 
@@ -66,17 +81,24 @@ def main() -> None:
     if marks:
         for i, (a, b) in enumerate(marks["bursts"]):
             ax.axvspan(a, b, color="C1", alpha=0.2, label="burst" if i == 0 else None)
+        m0, m1 = marks["measure"]
+        if m0 is not None and m1 is not None:
+            ax.axvspan(m0, m1, color="C2", alpha=0.12, label="measured")
         start, end = marks["workload"]
         if start is not None:
             ax.axvline(start, color="C2", lw=1.5, label="workload start")
             if start < 0:
-                print(f"WARNING: workload started {-start:.1f} s before the capture did")
+                print(
+                    f"WARNING: workload started {-start:.1f} s before the capture did"
+                )
         if end is not None:
             ax.axvline(end, color="C3", lw=1.5, label="workload end")
             if end > marks["window"]:
                 over = end - marks["window"]
-                print(f"WARNING: workload ended {over:.1f} s after the capture -- raise CAPTURE_S")
-        if marks["bursts"] or start is not None or end is not None:
+                print(
+                    f"WARNING: workload ended {over:.1f} s after the capture -- raise CAPTURE_S"
+                )
+        if marks["bursts"] or start is not None or end is not None or m0 is not None:
             ax.legend(loc="upper right")
 
     ax.set_xlabel("time (s)")

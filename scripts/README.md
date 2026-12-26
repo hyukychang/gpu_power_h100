@@ -16,8 +16,10 @@ host must be pushed and pulled (`make pull`) before a change takes effect.
 | `run_session.sh` | capture | **present** — one `make run` session: log start, run the workload on the GPU host over ssh, log end, write `DONE`. Gets `GPU_HOST`, `GPU_DIR`, `WORKLOAD` from the Makefile; no defaults |
 | `dummy_workload.py` | gpu | **present** — sleeps, no GPU use; tests the `make run` plumbing only. `--exit-code` tests failures |
 | `capture.py` | capture | planned — streaming capture that stops on a STOP file, replacing the fixed window |
-| `signature.py` | gpu | planned — the sync burst pattern |
-| `workload.py` | gpu | planned — the measured workload |
+| `catalog.py` | gpu | **present** — the H100 model list and groups (`bridge`, `small`, `large`, `qwen_ladder`, `controls`, `all`), shared by the three below |
+| `download_models.py` | gpu | **present** — fetch models into `HF_HOME` (safetensors only, sizes vs disk, gated models reported); `make download` |
+| `preflight.py` | gpu | **present** — OOM boundary per model/mode/sequence: batch doubling + bisection, resumable jsonl, `--report` table; `make preflight` |
+| `workload.py` | gpu | **present** — one measured cell for `make work_capture`; signature bursts built in (short, short, short, long), timestamped phases and steps in `workload.log`. See `EXPERIMENTS.md` |
 | `align.py` | anywhere | planned — join the trace with the workload log, with a match score |
 
 ```bash
@@ -71,7 +73,10 @@ columns as text, which matters at these volumes.
 
 ---
 
-## signature.py — also the sensor test
+## signature — also the sensor test
+
+Built into `workload.py` (`--no-signature` to skip) rather than a separate
+script; the notes below are the design.
 
 Three short GPU bursts then one long one, with idle gaps. The asymmetry is the
 point: a uniform pattern could be mistaken for a periodic training loop, while
@@ -89,13 +94,15 @@ reading the GPU current.** See `Previous.md` §4.
 
 ## workload.py
 
-One cell per session keeps the mapping from trace to label unambiguous. Axes
-that matter: model, mode, batch size, sequence length, precision, and for
-training the optimiser, gradient accumulation and gradient checkpointing.
+One cell per session keeps the mapping from trace to label unambiguous. Axes:
+model, mode, batch, sequence, new tokens, precision/TF32, and for training the
+optimiser (and its kernel), gradient accumulation and gradient checkpointing;
+for inference the KV cache and prefill logits.
 
-Appends to `workload_intervals.jsonl`, one JSON object per event, each with a
-`unix_time`. Written incrementally so a crash still leaves what ran usable.
-**This file is the only thing that labels the trace.**
+Everything goes to stdout, one line per event led by a UNIX timestamp, which
+`make work_capture` saves as `workload.log`. **That file is the only thing that
+labels the trace.** Step end times are kept in memory during the measured
+region and printed after it, so logging never lands inside the trace.
 
 ---
 

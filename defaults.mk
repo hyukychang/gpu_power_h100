@@ -40,6 +40,11 @@ CAPTURE_DIR  = ~/work/gpu_power_h100
 # that puts ~/.local/bin on PATH.
 UV           = ~/.local/bin/uv
 
+# Hugging Face cache on GPU_HOST (models, ~250 GiB for every group). Empty means
+# the default ~/.cache/huggingface; point it at a big disk if home is small.
+# Every GPU-host target exports it, so downloads and runs see the same cache.
+HF_HOME      =
+
 # What `make sync` installs on GPU_HOST on top of the base dependencies.
 # uv sync removes any extra it is not given, so keep this matching what the
 # GPU host needs (--extra gpu for torch).
@@ -80,3 +85,14 @@ CAPTURE_S    = 160
 # --on + --off, and CAPTURE_S must cover about 20 s + cycles x period.
 BURST_ARGS   = --gpus 0 --size 4096 --load 0.5 --lead 5 --on 2 --off 2 --cycles 30
 BURST_PERIOD = 4
+
+# make download: model or group names from scripts/catalog.py
+# (bridge, small, large, qwen_ladder, controls, all).
+MODELS       = bridge
+
+# make preflight: arguments to scripts/preflight.py, e.g.
+#   PREFLIGHT_ARGS='small --modes training --optimizer adafactor --mem-gib 80'
+# Results accumulate (and resume) in results/preflight/$(PREFLIGHT_TAG).jsonl on
+# GPU_HOST; a different setting adds new probes to the same file.
+PREFLIGHT_ARGS = bridge
+PREFLIGHT_TAG  = h100

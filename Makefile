@@ -15,6 +15,14 @@
 #                             run CMD on GPU_HOST while CAPTURE_HOST records;
 #                             copies results/<SESSION>_work/ here
 #
+#   make download-list        models in MODELS, their size, free disk (no download)
+#   make download [MODELS=all]   fetch them into HF_HOME on GPU_HOST, detached
+#   make preflight [PREFLIGHT_ARGS='small --modes training']
+#                             OOM boundary per model/mode/sequence, detached
+#   make preflight-report     table of the largest batch that fit, from GPU_HOST
+#   make preflight-fetch      copy results/preflight/ here
+#   make gpu-tail             what download/preflight are doing right now
+#
 #   make                      hostname and pwd on both hosts
 #   make mkdir-tmp / rm-tmp   create / remove tmp/ on both hosts
 #   make gpu     CMD='ls -la' run anything on the GPU host
@@ -45,13 +53,17 @@ CAPTURE_ARGS = --sampling-frequency-hz $(SAMPLE_HZ) --channel $(SCOPE_CHANNEL) \
 	--supply-voltage-v $(SUPPLY_V) --current-direction $(CURRENT_DIRECTION) \
 	--primary-turns $(PRIMARY_TURNS)
 
+# Prefix for every command that touches the Hugging Face cache on GPU_HOST.
+GPU_ENV = $(if $(HF_HOME),export HF_HOME=$(HF_HOME) && ,)
+
 # LogLevel=ERROR hides the login banner each connection would print.
 SSH = ssh -o LogLevel=ERROR
 
 # A fresh id per make invocation, so `make run` uses one id for start and wait.
 SESSION := $(shell date -u +%Y%m%dT%H%M%SZ)
 
-.PHONY: hello mkdir-tmp rm-tmp gpu capture pull sync check auth run start wait status sensor-test work_capture
+.PHONY: hello mkdir-tmp rm-tmp gpu capture pull sync check auth run start wait status sensor-test work_capture \
+	download-list download preflight preflight-report preflight-fetch gpu-tail
 
 hello:
 	$(SSH) $(GPU_HOST) "cd $(GPU_DIR) && hostname && pwd"
@@ -67,7 +79,7 @@ rm-tmp:
 
 gpu:
 	@test -n "$(CMD)" || { echo "usage: make gpu CMD='...'"; exit 2; }
-	$(SSH) $(GPU_HOST) "cd $(GPU_DIR) && $(CMD)"
+	$(SSH) $(GPU_HOST) "cd $(GPU_DIR) && $(GPU_ENV)$(CMD)"
 
 capture:
 	@test -n "$(CMD)" || { echo "usage: make capture CMD='...'"; exit 2; }
@@ -206,10 +218,52 @@ work_capture:
 	$(SSH) $(CAPTURE_HOST) "cd $(CAPTURE_DIR) && mkdir -p $(WORK_DIR) && (nohup $(UV) run --no-sync python scripts/power_capture.py --output $(WORK_DIR)/trace.csv --duration-seconds $(CAPTURE_S) $(CAPTURE_ARGS) > $(WORK_DIR)/capture.log 2>&1 < /dev/null &)"
 	@echo "-- capture armed for $(CAPTURE_S) s; starting CMD on $(GPU_HOST) in 5 s"
 	sleep 5
-	$(SSH) $(GPU_HOST) "cd $(GPU_DIR) && export PATH=$(dir $(UV)):\$$PATH && echo \$$(date +%s.%N) workload start host=\$$(hostname) && ( $(CMD) ); rc=\$$?; echo \$$(date +%s.%N) workload end exit=\$$rc" 2>&1 | tee $(WORK_DIR)/workload.log
+	$(SSH) $(GPU_HOST) "cd $(GPU_DIR) && $(GPU_ENV)export PATH=$(dir $(UV)):\$$PATH && echo \$$(date +%s.%N) workload start host=\$$(hostname) && ( $(CMD) ); rc=\$$?; echo \$$(date +%s.%N) workload end exit=\$$rc" 2>&1 | tee $(WORK_DIR)/workload.log
 	@echo "-- CMD done; waiting for the capture to finish"
 	@until $(SSH) $(CAPTURE_HOST) "grep -q '^CSV:' $(CAPTURE_DIR)/$(WORK_DIR)/capture.log"; do sleep 5; done
 	scp -q -o LogLevel=ERROR $(WORK_DIR)/config.txt $(WORK_DIR)/workload.log "$(CAPTURE_HOST):$(CAPTURE_DIR)/$(WORK_DIR)/"
 	$(SSH) $(CAPTURE_HOST) "cd $(CAPTURE_DIR) && cat $(WORK_DIR)/capture.log && $(UV) run --no-sync python scripts/plot_trace.py $(WORK_DIR)"
 	scp -q -o LogLevel=ERROR "$(CAPTURE_HOST):$(CAPTURE_DIR)/$(WORK_DIR)/*" $(WORK_DIR)/
 	@echo "-- done: $(WORK_DIR)"; ls -1 $(WORK_DIR)
+
+# --------------------------------------------------------------------------
+# Before any capture: models on disk, and where each one runs out of memory.
+#
+# Both jobs run for a long time, so they are started detached on GPU_HOST and
+# survive this ssh session; follow them with `make gpu-tail`. Neither uses the
+# scope. Gated models (Llama, Gemma, Mistral) need, once per account, the
+# license accepted on huggingface.co and `uv run hf auth login` on GPU_HOST.
+#
+#   results/<SESSION>_download/download.log    on GPU_HOST
+#   results/preflight/$(PREFLIGHT_TAG).jsonl   on GPU_HOST, one probe per line,
+#   results/preflight/<SESSION>.log            resumed by the next make preflight
+# --------------------------------------------------------------------------
+
+download-list:
+	$(SSH) $(GPU_HOST) "cd $(GPU_DIR) && $(GPU_ENV)$(UV) run --no-sync python scripts/download_models.py $(MODELS) --dry-run"
+
+download:
+	$(SSH) $(GPU_HOST) "cd $(GPU_DIR) && $(GPU_ENV)mkdir -p results/$(SESSION)_download && \
+		(nohup $(UV) run --no-sync python scripts/download_models.py $(MODELS) \
+		> results/$(SESSION)_download/download.log 2>&1 < /dev/null &)"
+	@echo "-- downloading $(MODELS) on $(GPU_HOST): results/$(SESSION)_download/download.log (make gpu-tail)"
+
+preflight:
+	$(SSH) $(GPU_HOST) "cd $(GPU_DIR) && $(GPU_ENV)mkdir -p results/preflight && \
+		(nohup $(UV) run --no-sync python scripts/preflight.py $(PREFLIGHT_ARGS) \
+		--out results/preflight/$(PREFLIGHT_TAG).jsonl \
+		> results/preflight/$(SESSION).log 2>&1 < /dev/null &)"
+	@echo "-- preflight on $(GPU_HOST): results/preflight/$(SESSION).log (make gpu-tail)"
+
+preflight-report:
+	$(SSH) $(GPU_HOST) "cd $(GPU_DIR) && $(UV) run --no-sync python scripts/preflight.py --report results/preflight/$(PREFLIGHT_TAG).jsonl"
+
+preflight-fetch:
+	mkdir -p results
+	scp -q -r -o LogLevel=ERROR "$(GPU_HOST):$(GPU_DIR)/results/preflight" results/
+	@echo "-- results/preflight/"; ls -1 results/preflight
+
+# The newest download or preflight log, and whether either is still running.
+gpu-tail:
+	@$(SSH) $(GPU_HOST) "cd $(GPU_DIR) && f=\$$(ls -t results/*_download/download.log results/preflight/*.log 2>/dev/null | head -1) && \
+		echo == \$$f && tail -n 30 \$$f; echo == running; pgrep -af 'download_models.py|preflight.py' | grep -v pgrep || echo none"

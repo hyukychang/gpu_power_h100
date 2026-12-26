@@ -8,7 +8,8 @@ PicoScope samples its output. The question is whether that power trace is
 enough to tell *which model* is running and whether it is *training or doing
 inference*, with no access to the machine itself.
 
-New here? Read **[`Previous.md`](Previous.md)** first. It covers what the RTX
+New here? Read **[`Previous.md`](Previous.md)** first, then
+**[`EXPERIMENTS.md`](EXPERIMENTS.md)** for what gets captured on the H100. It covers what the RTX
 3090 phase established and what the H100 is supposed to answer; most design
 decisions here only make sense against it.
 
@@ -123,6 +124,8 @@ metadata files); the H100 differs only in the offset (-2.1 V) and direction (-1)
 | `make pull` / `make sync` / `make check` | keep hosts in step; `check` shows git HEAD, uv, and the capture host's GPU connection |
 | `make work_capture CMD='uv run --no-sync python scripts/x.py --args'` | **run any script on the GPU host while the capture host records** |
 | `make sensor-test` | the clamp test: `burst.py` on/off rhythm, plotted and folded |
+| `make download-list` / `make download MODELS=…` | model sizes vs disk / fetch them into `HF_HOME` on the GPU host (detached) |
+| `make preflight PREFLIGHT_ARGS='…'` | OOM boundary per model, mode and sequence on the GPU host (detached, resumable); `preflight-report`, `preflight-fetch`, `gpu-tail` |
 | `make auth` | open the capture host's ssh connection to the GPU host |
 | `make run` (`start` + `wait`), `make status` | a session driven by the capture host, independent of the Mac |
 
@@ -189,6 +192,7 @@ gpu_power_h100/
 ├─ config.mk         your overrides (gitignored, optional)
 ├─ README.md         this file
 ├─ Previous.md       the RTX findings and the H100 plan
+├─ EXPERIMENTS.md    the H100 blocks, OOD splits, and how to run a cell
 ├─ pyproject.toml    base deps everywhere, `gpu` extra for the GPU host
 ├─ uv.lock
 ├─ scripts/          every script, flat; see scripts/README.md
