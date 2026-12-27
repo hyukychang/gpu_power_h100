@@ -26,10 +26,13 @@ re-run skips every probe already in the file: a crash or a lost ssh session
 costs at most one probe. Change any setting (optimizer, precision, ...) and the
 probes are new, so one file can hold several sweeps.
 
-On a shared host other users' memory moves the boundary. --mem-gib caps this
-process at a fixed budget, which makes the result reproducible; free memory at
-the start of every model is recorded either way. Keep the final manifest well
-inside the boundary (EXPERIMENTS.md: "high but safe").
+--mem-gib is required. Preflight grows every batch until memory runs out, so
+without a cap it would take memory that other users' jobs on the same GPU need
+next, and their jobs would be the ones to fail. The budget must also be free
+when preflight starts (checked), and it is part of every probe's key: a sweep
+at another budget is a new sweep, never a resumed one. Free memory at the start
+of every model is recorded too. Keep the final manifest well inside the
+boundary (EXPERIMENTS.md: "high but safe"). `make gpu-stop` ends a running sweep.
 """
 
 from __future__ import annotations
@@ -49,8 +52,8 @@ DEFAULT_SEQS = [64, 128, 256, 512, 1024, 2048, 4096, 8192]
 
 
 def key_of(rec: dict) -> str:
-    keep = ("setup", "batch", "seq", "new_tokens", "train_steps", "infer_steps")
-    return json.dumps({k: rec[k] for k in keep}, sort_keys=True)
+    keep = ("setup", "mem_gib", "batch", "seq", "new_tokens", "train_steps", "infer_steps")
+    return json.dumps({k: rec.get(k) for k in keep}, sort_keys=True)
 
 
 def load_done(path: Path) -> dict[str, dict]:
@@ -154,7 +157,7 @@ class Sweep:
         s = setup_from(a, name, mode)
         info = spec(name)
         steps = dict(train_steps=a.train_steps, infer_steps=a.infer_steps)
-        base = dict(setup=asdict(s), **steps)
+        base = dict(setup=asdict(s), mem_gib=a.mem_gib, **steps)
         news = (
             a.new_tokens if (mode == "inference" and info["kind"] == "causal") else [0]
         )
@@ -259,6 +262,7 @@ def report(path: Path) -> None:
             s["grad_ckpt"],
             s["kv_cache"],
             rec["new_tokens"],
+            rec.get("mem_gib") or 0,  # 0: probed before budgets were recorded
         )
         row = best.setdefault(cfg, {})
         cur = row.get(rec["seq"])
@@ -269,7 +273,7 @@ def report(path: Path) -> None:
     seqs = sorted({q for row in best.values() for q in row})
     print("max ok batch (peak GiB at that batch) per sequence length")
     print(
-        f"{'model':22s} {'mode':9s} {'prec':4s} {'opt':9s} ck kv {'new':>4s} "
+        f"{'model':22s} {'mode':9s} {'prec':4s} {'opt':9s} ck kv {'new':>4s} {'mem':>4s} "
         + " ".join(f"{q:>11d}" for q in seqs)
     )
     for cfg in sorted(best):
@@ -283,11 +287,12 @@ def report(path: Path) -> None:
                 cells.append(f"{'0':>11s}")
             else:
                 cells.append(f"{rec['batch']:>4d} ({rec['peak_alloc_gib']:4.1f})")
-        m, mode, prec, opt, ck, kv, new = cfg
+        m, mode, prec, opt, ck, kv, new, mem = cfg
         opt = opt if mode == "training" else "-"
+        mem = f"{mem:g}" if mem else "-"
         print(
             f"{m:22s} {mode:9s} {prec:4s} {opt:9s} {'y' if ck else 'n':2s} "
-            f"{'y' if kv else 'n':2s} {new:>4d} " + " ".join(cells)
+            f"{'y' if kv else 'n':2s} {new:>4d} {mem:>4s} " + " ".join(cells)
         )
 
 
@@ -338,6 +343,12 @@ def main() -> None:
         return
     if not a.models:
         p.error("give model or group names, or --report FILE")
+    if not a.mem_gib:
+        p.error(
+            "--mem-gib is required: preflight grows batches until memory runs out, so "
+            "without a cap it takes memory other users' jobs need. Pick a budget well "
+            "below the free memory nvidia-smi shows (make gpu CMD='nvidia-smi')"
+        )
     a.seqs = sorted(a.seqs)
     prepare_process(a)
 
@@ -347,7 +358,9 @@ def main() -> None:
         raise SystemExit("CUDA is not available")
     cap_memory(a)
     print(
-        f"out {a.out}  ({len(load_done(Path(a.out)))} probes already done)", flush=True
+        f"out {a.out}  ({len(load_done(Path(a.out)))} probes already done)  "
+        f"budget {a.mem_gib:g} GiB on GPU {a.gpu}",
+        flush=True,
     )
     sweep = Sweep(a)
     for name in resolve(a.models):

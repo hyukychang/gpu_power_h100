@@ -393,7 +393,8 @@ def add_setup_args(p: argparse.ArgumentParser) -> None:
         "--mem-gib",
         type=float,
         default=None,
-        help="cap this process's CUDA memory (shared host: stay inside a budget)",
+        help="cap this process's CUDA memory in GiB; refused if more than is free "
+        "on the GPU at start (shared host: stay inside a budget). Required by preflight",
     )
     p.add_argument(
         "--online", action="store_true", help="allow Hugging Face network access"
@@ -428,13 +429,25 @@ def prepare_process(a: argparse.Namespace) -> None:
 
 
 def cap_memory(a: argparse.Namespace) -> None:
+    """Hold this process to --mem-gib, and refuse a budget that is not free now.
+
+    On a shared GPU the memory other users hold is theirs: asking for more than
+    is free would take what their jobs need next, and they would be the ones to
+    run out of memory. The check is at start; their use can still grow later,
+    which is why budgets should stay well below the free amount.
+    """
     import torch
 
-    if a.mem_gib:
-        total = torch.cuda.get_device_properties(a.gpu).total_memory
-        torch.cuda.set_per_process_memory_fraction(
-            min(1.0, a.mem_gib * 2**30 / total), a.gpu
+    if not a.mem_gib:
+        return
+    free, total = torch.cuda.mem_get_info(a.gpu)
+    if a.mem_gib * 2**30 > free:
+        raise SystemExit(
+            f"--mem-gib {a.mem_gib:g} is more than the {free / 2**30:.1f} GiB free on "
+            f"GPU {a.gpu} right now ({(total - free) / 2**30:.1f} GiB in use by others); "
+            "lower it, pick another --gpu, or wait"
         )
+    torch.cuda.set_per_process_memory_fraction(min(1.0, a.mem_gib * 2**30 / total), a.gpu)
 
 
 def main() -> None:

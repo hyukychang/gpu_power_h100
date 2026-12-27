@@ -91,8 +91,14 @@ BURST_PERIOD = 4
 MODELS       = bridge
 
 # make preflight: arguments to scripts/preflight.py, e.g.
-#   PREFLIGHT_ARGS='small --modes training --optimizer adafactor --mem-gib 80'
+#   PREFLIGHT_ARGS='small --modes training --optimizer adafactor'
 # Results accumulate (and resume) in results/preflight/$(PREFLIGHT_TAG).jsonl on
 # GPU_HOST; a different setting adds new probes to the same file.
-PREFLIGHT_ARGS = bridge
+PREFLIGHT_ARGS = bridge --max-batch 32
 PREFLIGHT_TAG  = h100
+
+# GPU memory preflight may use, in GiB; always passed as --mem-gib. Preflight
+# fills memory up to this on purpose, so on a shared GPU keep it well below what
+# `make gpu CMD='nvidia-smi'` shows free (it refuses a budget that is not free).
+# A different budget is a separate sweep in the same jsonl.
+PREFLIGHT_MEM_GIB = 40

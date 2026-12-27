@@ -17,9 +17,11 @@ make pull && make sync                          # code and .venv on both hosts
 make download-list MODELS=all                   # sizes vs free disk (~250 GiB total)
 make download MODELS=bridge                     # detached; make gpu-tail to follow
 make download MODELS='small large'
-make preflight PREFLIGHT_ARGS='bridge'          # detached, resumable
+make gpu CMD='nvidia-smi'                       # free memory per GPU: sets the budget
+make preflight PREFLIGHT_ARGS='bridge'          # detached, resumable, PREFLIGHT_MEM_GIB budget
 make preflight PREFLIGHT_ARGS='small'
 make preflight PREFLIGHT_ARGS='large --modes inference --new-tokens 8 128 1024'
+make gpu-stop                                   # the moment someone else needs the GPUs
 make preflight-report                           # largest batch that fit, per seq
 make preflight-fetch                            # results/preflight/ here
 ```
@@ -32,8 +34,11 @@ make preflight-fetch                            # results/preflight/ here
 - **Offline runs:** `workload.py` and `preflight.py` run with `HF_HUB_OFFLINE=1`.
   A model that was not downloaded fails at once and never waits on the network
   during a capture.
-- **Shared host:** other users' memory moves the OOM boundary. Run preflight
-  with `--mem-gib` set to the budget you will actually have, and build the
+- **Shared host:** other users' memory moves the OOM boundary, and preflight
+  fills memory on purpose. It therefore always runs under a budget
+  (`PREFLIGHT_MEM_GIB`, passed as `--mem-gib`; refused if that much is not free
+  at start), so it cannot take memory other users' jobs need. Set the budget
+  to what you will actually have during captures, and build the
   manifest **well inside** the boundary. The plan calls this "high but safe";
   as a working rule, at most about 80 % of the peak memory preflight measured.
 - **Training preflight per optimizer:** AdamW, SGD and Adafactor differ in

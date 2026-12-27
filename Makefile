@@ -22,6 +22,7 @@
 #   make preflight-report     table of the largest batch that fit, from GPU_HOST
 #   make preflight-fetch      copy results/preflight/ here
 #   make gpu-tail             what download/preflight are doing right now
+#   make gpu-stop             stop this account's download/preflight/workload/burst
 #
 #   make                      hostname and pwd on both hosts
 #   make mkdir-tmp / rm-tmp   create / remove tmp/ on both hosts
@@ -63,7 +64,7 @@ SSH = ssh -o LogLevel=ERROR
 SESSION := $(shell date -u +%Y%m%dT%H%M%SZ)
 
 .PHONY: hello mkdir-tmp rm-tmp gpu capture pull sync check auth run start wait status sensor-test work_capture \
-	download-list download preflight preflight-report preflight-fetch gpu-tail
+	download-list download preflight preflight-report preflight-fetch gpu-tail gpu-stop
 
 hello:
 	$(SSH) $(GPU_HOST) "cd $(GPU_DIR) && hostname && pwd"
@@ -251,9 +252,10 @@ download:
 preflight:
 	$(SSH) $(GPU_HOST) "cd $(GPU_DIR) && $(GPU_ENV)mkdir -p results/preflight && \
 		(nohup $(UV) run --no-sync python scripts/preflight.py $(PREFLIGHT_ARGS) \
-		--out results/preflight/$(PREFLIGHT_TAG).jsonl \
+		--mem-gib $(PREFLIGHT_MEM_GIB) --out results/preflight/$(PREFLIGHT_TAG).jsonl \
 		> results/preflight/$(SESSION).log 2>&1 < /dev/null &)"
-	@echo "-- preflight on $(GPU_HOST): results/preflight/$(SESSION).log (make gpu-tail)"
+	@echo "-- preflight on $(GPU_HOST), budget $(PREFLIGHT_MEM_GIB) GiB: results/preflight/$(SESSION).log"
+	@echo "   follow: make gpu-tail    stop: make gpu-stop"
 
 preflight-report:
 	$(SSH) $(GPU_HOST) "cd $(GPU_DIR) && $(UV) run --no-sync python scripts/preflight.py --report results/preflight/$(PREFLIGHT_TAG).jsonl"
@@ -266,4 +268,12 @@ preflight-fetch:
 # The newest download or preflight log, and whether either is still running.
 gpu-tail:
 	@$(SSH) $(GPU_HOST) "cd $(GPU_DIR) && f=\$$(ls -t results/*_download/download.log results/preflight/*.log 2>/dev/null | head -1) && \
-		echo == \$$f && tail -n 30 \$$f; echo == running; pgrep -af 'download_models.py|preflight.py' | grep -v pgrep || echo none"
+		echo == \$$f && tail -n 30 \$$f; echo == running; pgrep -u \$$(id -u) -af 'scripts/[d]ownload_models.py|scripts/[p]reflight.py|scripts/[w]orkload.py|scripts/[b]urst.py' || echo none"
+
+# Stop every download, preflight, workload or burst this account runs on
+# GPU_HOST: when another user needs the GPUs, or a run misbehaves. Preflight
+# resumes where it stopped. The [x] in each pattern keeps pkill from matching
+# the very command line that carries it.
+gpu-stop:
+	@$(SSH) $(GPU_HOST) "pkill -u \$$(id -u) -f 'scripts/[d]ownload_models.py|scripts/[p]reflight.py|scripts/[w]orkload.py|scripts/[b]urst.py' && echo stopped || echo 'nothing was running'; \
+		sleep 2; pgrep -u \$$(id -u) -af 'scripts/[d]ownload_models.py|scripts/[p]reflight.py|scripts/[w]orkload.py|scripts/[b]urst.py' || echo 'none left'"
