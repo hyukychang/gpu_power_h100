@@ -37,7 +37,7 @@ MODELS: dict[str, dict] = {
     "gemma3_4b": dict(hf="google/gemma-3-4b-pt", kind="causal", train=True, gated=True),
     # --- large: inference only ----------------------------------------------------
     "mistral_7b": dict(
-        hf="mistralai/Mistral-7B-v0.3", kind="causal", train=False, gated=True
+        hf="mistralai/Mistral-7B-v0.3", kind="causal", train=False, gated=False
     ),
     "qwen2.5_7b": dict(hf="Qwen/Qwen2.5-7B", kind="causal", train=False),
     "deepseek_r1_qwen_7b": dict(
