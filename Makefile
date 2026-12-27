@@ -19,6 +19,7 @@
 #   make download [MODELS=all]   fetch them into HF_HOME on GPU_HOST, detached
 #   make preflight [PREFLIGHT_ARGS='small --modes training']
 #                             OOM boundary per model/mode/sequence, detached
+#   make download-check       which of MODELS are complete in HF_HOME (offline)
 #   make preflight-report     table of the largest batch that fit, from GPU_HOST
 #   make preflight-fetch      copy results/preflight/ here
 #   make gpu-tail             what download/preflight are doing right now
@@ -64,7 +65,7 @@ SSH = ssh -o LogLevel=ERROR
 SESSION := $(shell date -u +%Y%m%dT%H%M%SZ)
 
 .PHONY: hello mkdir-tmp rm-tmp gpu capture pull sync check auth run start wait status sensor-test work_capture \
-	download-list download preflight preflight-report preflight-fetch gpu-tail gpu-stop
+	download-list download download-check preflight preflight-report preflight-fetch gpu-tail gpu-stop
 
 hello:
 	$(SSH) $(GPU_HOST) "cd $(GPU_DIR) && hostname && pwd"
@@ -242,6 +243,9 @@ work_capture:
 
 download-list:
 	$(SSH) $(GPU_HOST) "cd $(GPU_DIR) && $(GPU_ENV)$(UV) run --no-sync python scripts/download_models.py $(MODELS) --dry-run"
+
+download-check:
+	$(SSH) $(GPU_HOST) "cd $(GPU_DIR) && $(GPU_ENV)$(UV) run --no-sync python scripts/download_models.py $(MODELS) --check"
 
 download:
 	$(SSH) $(GPU_HOST) "cd $(GPU_DIR) && $(GPU_ENV)mkdir -p results/$(SESSION)_download && \

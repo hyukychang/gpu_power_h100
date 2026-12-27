@@ -124,7 +124,7 @@ metadata files); the H100 differs only in the offset (-2.1 V) and direction (-1)
 | `make pull` / `make sync` / `make check` | keep hosts in step; `check` shows git HEAD, uv, and the capture host's GPU connection |
 | `make work_capture CMD='uv run --no-sync python scripts/x.py --args'` | **run any script on the GPU host while the capture host records** |
 | `make sensor-test` | the clamp test: `burst.py` on/off rhythm, plotted and folded |
-| `make download-list` / `make download MODELS=…` | model sizes vs disk / fetch them into `HF_HOME` on the GPU host (detached) |
+| `make download-list` / `make download MODELS=…` / `make download-check` | model sizes vs disk / fetch them into `HF_HOME` on the GPU host (detached) / which are complete (offline) |
 | `make preflight PREFLIGHT_ARGS='…'` | OOM boundary per model, mode and sequence on the GPU host, always under `PREFLIGHT_MEM_GIB` (detached, resumable); `preflight-report`, `preflight-fetch`, `gpu-tail` |
 | `make gpu-stop` | stop this account's download, preflight, workload or burst on the GPU host |
 | `make auth` | open the capture host's ssh connection to the GPU host |
