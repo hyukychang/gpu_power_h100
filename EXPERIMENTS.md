@@ -178,6 +178,13 @@ make work_capture CAPTURE_S=90 CMD='uv run --no-sync python scripts/workload.py 
   models, about a minute for 32 B) + warmup + about 6 s of signature + idle
   before + `--seconds` + idle after. `plot_trace.py` warns when the window was
   too short.
+- **Unattended:** a manifest (`manifests/*.txt`) lists one cell per line, with
+  an optional `capture_s=N` prefix. `make auth`, then `make sweep MANIFEST='…'`
+  runs them all from the capture host, so the Mac can sleep. The sweep waits
+  while anyone else has a process on the GPUs, stops on `make sweep-stop`, and
+  `make sweep-fetch` copies the results here. The bridge block is in
+  `manifests/bridge_*.txt` (64 training, 16 BERT inference, 48 decoder
+  inference cells, each in a fixed shuffled order).
 - **Budget:** about 75–90 s per small-model capture, so roughly 40 cells an
   hour. A 1–2 day window holds **at most** about 600–900 cells, including
   repeats. Prioritise in this order:

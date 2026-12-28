@@ -127,6 +127,7 @@ metadata files); the H100 differs only in the offset (-2.1 V) and direction (-1)
 | `make download-list` / `make download MODELS=…` / `make download-check` | model sizes vs disk / fetch them into `HF_HOME` on the GPU host (detached) / which are complete (offline) |
 | `make preflight PREFLIGHT_ARGS='…'` | OOM boundary per model, mode and sequence on the GPU host, always under `PREFLIGHT_MEM_GIB` (detached, resumable); `preflight-report`, `preflight-fetch`, `gpu-tail` |
 | `make gpu-stop` | stop this account's download, preflight, workload or burst on the GPU host |
+| `make sweep MANIFEST='manifests/…'` | **unattended**: the capture host runs every cell of the manifests itself, so this machine can sleep; `sweep-status`, `sweep-stop`, `sweep-fetch` |
 | `make auth` | open the capture host's ssh connection to the GPU host |
 | `make run` (`start` + `wait`), `make status` | a session driven by the capture host, independent of the Mac |
 
@@ -197,6 +198,7 @@ gpu_power_h100/
 ├─ pyproject.toml    base deps everywhere, `gpu` extra for the GPU host
 ├─ uv.lock
 ├─ scripts/          every script, flat; see scripts/README.md
+├─ manifests/        cell lists for make sweep, one GPU-host command per line
 └─ results/          gitignored, one folder per session
 ```
 

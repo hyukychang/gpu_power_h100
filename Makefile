@@ -25,6 +25,11 @@
 #   make gpu-tail             what download/preflight are doing right now
 #   make gpu-stop             stop this account's download/preflight/workload/burst
 #
+#   make sweep MANIFEST='manifests/a.txt manifests/b.txt'
+#                             unattended: the capture host runs every cell itself,
+#                             so this machine can sleep; needs make auth first
+#   make sweep-status / sweep-stop / sweep-fetch
+#
 #   make                      hostname and pwd on both hosts
 #   make mkdir-tmp / rm-tmp   create / remove tmp/ on both hosts
 #   make gpu     CMD='ls -la' run anything on the GPU host
@@ -65,7 +70,8 @@ SSH = ssh -o LogLevel=ERROR
 SESSION := $(shell date -u +%Y%m%dT%H%M%SZ)
 
 .PHONY: hello mkdir-tmp rm-tmp gpu capture pull sync check auth run start wait status sensor-test work_capture \
-	download-list download download-check preflight preflight-report preflight-fetch gpu-tail gpu-stop
+	download-list download download-check preflight preflight-report preflight-fetch gpu-tail gpu-stop \
+	sweep sweep-status sweep-stop sweep-fetch
 
 hello:
 	$(SSH) $(GPU_HOST) "cd $(GPU_DIR) && hostname && pwd"
@@ -281,3 +287,50 @@ gpu-tail:
 gpu-stop:
 	@$(SSH) $(GPU_HOST) "pkill -u \$$(id -u) -f 'scripts/[d]ownload_models.py|scripts/[p]reflight.py|scripts/[w]orkload.py|scripts/[b]urst.py' && echo stopped || echo 'nothing was running'; \
 		sleep 2; pgrep -u \$$(id -u) -af 'scripts/[d]ownload_models.py|scripts/[p]reflight.py|scripts/[w]orkload.py|scripts/[b]urst.py' || echo 'none left'"
+
+# --------------------------------------------------------------------------
+# Unattended sweep: the capture host runs every cell of the manifests itself
+# (scripts/sweep.sh), so this machine can sleep or disconnect once it starts.
+#
+#   make auth                                     once: capture host -> GPU host
+#   make sweep MANIFEST='manifests/bridge_train.txt manifests/bridge_bert_inference.txt'
+#   make sweep-status                             progress, from anywhere
+#   make sweep-stop                               end after the current cell
+#   make sweep-fetch                              copy every result folder here
+#
+# Each cell lands in results/<UTC>_work/ on the capture host exactly as with
+# make work_capture; results/<SESSION>_sweep/sweep.log has one line per cell.
+# The sweep waits while anyone else has a process on the GPU host, ends if the
+# ssh connection to it lapses (Duo would block a new one), and ends after three
+# failed captures in a row.
+# --------------------------------------------------------------------------
+
+SWEEP_DIR = results/$(SESSION)_sweep
+
+sweep:
+	@test -n "$(MANIFEST)" || { echo "usage: make sweep MANIFEST='manifests/x.txt ...'"; exit 2; }
+	$(SSH) $(CAPTURE_HOST) "cd $(CAPTURE_DIR) && test -f scripts/sweep.sh && ls $(MANIFEST) > /dev/null || \
+		{ echo 'scripts/sweep.sh or a manifest is missing on $(CAPTURE_HOST) -- make pull?' >&2; exit 1; }; \
+		ssh -O check $(GPU_HOST) 2> /dev/null || { echo 'no open ssh connection to $(GPU_HOST) -- run make auth' >&2; exit 1; }; \
+		mkdir -p $(SWEEP_DIR) && \
+		(GPU_HOST=$(GPU_HOST) GPU_DIR='$(GPU_DIR)' UV='$(UV)' CAPTURE_S=$(CAPTURE_S) \
+		CAPTURE_ARGS='$(CAPTURE_ARGS)' GPU_ENV='$(GPU_ENV)' \
+		nohup bash scripts/sweep.sh $(SESSION) $(MANIFEST) > $(SWEEP_DIR)/nohup.log 2>&1 < /dev/null &)"
+	@echo "-- sweep $(SESSION) started on $(CAPTURE_HOST); this machine can sleep now"
+	@echo "   progress: make sweep-status    stop: make sweep-stop    copy here: make sweep-fetch"
+
+sweep-status:
+	@$(SSH) $(CAPTURE_HOST) "cd $(CAPTURE_DIR) && d=\$$(ls -td results/*_sweep 2> /dev/null | head -n 1) && \
+		echo == \$$d && tail -n 12 \$$d/sweep.log; \
+		pgrep -u \$$(id -u) -f 'scripts/[s]weep.sh' > /dev/null && echo == running || echo == not running"
+
+sweep-stop:
+	@$(SSH) $(CAPTURE_HOST) "cd $(CAPTURE_DIR) && d=\$$(ls -td results/*_sweep 2> /dev/null | head -n 1) && \
+		touch \$$d/STOP && echo stop requested for \$$d: it ends after the current cell"
+	@echo "   to cut the current cell short as well: make gpu-stop"
+
+# Folders already here are left alone.
+sweep-fetch:
+	mkdir -p results
+	rsync -a --ignore-existing -e "ssh -o LogLevel=ERROR" "$(CAPTURE_HOST):$(patsubst ~/%,%,$(CAPTURE_DIR))/results/" results/
+	@echo "-- results/ now has $$(ls -d results/*_work 2> /dev/null | wc -l | tr -d ' ') work folders"

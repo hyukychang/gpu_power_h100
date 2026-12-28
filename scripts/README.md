@@ -13,6 +13,7 @@ host must be pushed and pulled (`make pull`) before a change takes effect.
 | `plot_trace.py` | capture / anywhere | **present** — `plot.png` from a session folder, with workload and burst intervals from `workload.log`; warns when the capture missed part of the workload |
 | `fold_trace.py` | capture / anywhere | **present** — folds a trace on the burst period against a control period, `fold.png` |
 | `burst.py` | gpu | **present** — standalone (torch only) on/off GPU load: `--gpus --size --load --lead --on --off --cycles` |
+| `sweep.sh` | capture | **present** — unattended `make sweep`: every manifest line as one captured cell (capture + workload over ssh + plot), waits while others use the GPUs, ends on STOP / lost ssh / 3 failed captures |
 | `run_session.sh` | capture | **present** — one `make run` session: log start, run the workload on the GPU host over ssh, log end, write `DONE`. Gets `GPU_HOST`, `GPU_DIR`, `WORKLOAD` from the Makefile; no defaults |
 | `dummy_workload.py` | gpu | **present** — sleeps, no GPU use; tests the `make run` plumbing only. `--exit-code` tests failures |
 | `capture.py` | capture | planned — streaming capture that stops on a STOP file, replacing the fixed window |

@@ -1,0 +1,20 @@
+# Bridge block: the RTX 3090 cells on the H100 (EXPERIMENTS.md §2), RTX settings.
+# Cells are in a fixed shuffled order (seed 0) so drift does not track a label.
+# Run with:  make sweep MANIFEST=manifests/bridge_bert_inference.txt
+# BERT inference (no decode), batch x seq as above.
+capture_s=80 uv run --no-sync python scripts/workload.py --model bert_base --mode inference --batch 6 --seq 256 --precision fp16 --prefill-logits all --inputs prompt --seconds 30 --mem-gib 40
+capture_s=80 uv run --no-sync python scripts/workload.py --model bert_base --mode inference --batch 8 --seq 256 --precision fp16 --prefill-logits all --inputs prompt --seconds 30 --mem-gib 40
+capture_s=80 uv run --no-sync python scripts/workload.py --model bert_base --mode inference --batch 4 --seq 128 --precision fp16 --prefill-logits all --inputs prompt --seconds 30 --mem-gib 40
+capture_s=80 uv run --no-sync python scripts/workload.py --model bert_base --mode inference --batch 2 --seq 128 --precision fp16 --prefill-logits all --inputs prompt --seconds 30 --mem-gib 40
+capture_s=80 uv run --no-sync python scripts/workload.py --model bert_base --mode inference --batch 6 --seq 128 --precision fp16 --prefill-logits all --inputs prompt --seconds 30 --mem-gib 40
+capture_s=80 uv run --no-sync python scripts/workload.py --model bert_base --mode inference --batch 2 --seq 256 --precision fp16 --prefill-logits all --inputs prompt --seconds 30 --mem-gib 40
+capture_s=80 uv run --no-sync python scripts/workload.py --model bert_base --mode inference --batch 2 --seq 512 --precision fp16 --prefill-logits all --inputs prompt --seconds 30 --mem-gib 40
+capture_s=80 uv run --no-sync python scripts/workload.py --model bert_base --mode inference --batch 6 --seq 512 --precision fp16 --prefill-logits all --inputs prompt --seconds 30 --mem-gib 40
+capture_s=80 uv run --no-sync python scripts/workload.py --model bert_base --mode inference --batch 8 --seq 128 --precision fp16 --prefill-logits all --inputs prompt --seconds 30 --mem-gib 40
+capture_s=80 uv run --no-sync python scripts/workload.py --model bert_base --mode inference --batch 4 --seq 512 --precision fp16 --prefill-logits all --inputs prompt --seconds 30 --mem-gib 40
+capture_s=80 uv run --no-sync python scripts/workload.py --model bert_base --mode inference --batch 6 --seq 64 --precision fp16 --prefill-logits all --inputs prompt --seconds 30 --mem-gib 40
+capture_s=80 uv run --no-sync python scripts/workload.py --model bert_base --mode inference --batch 4 --seq 64 --precision fp16 --prefill-logits all --inputs prompt --seconds 30 --mem-gib 40
+capture_s=80 uv run --no-sync python scripts/workload.py --model bert_base --mode inference --batch 2 --seq 64 --precision fp16 --prefill-logits all --inputs prompt --seconds 30 --mem-gib 40
+capture_s=80 uv run --no-sync python scripts/workload.py --model bert_base --mode inference --batch 4 --seq 256 --precision fp16 --prefill-logits all --inputs prompt --seconds 30 --mem-gib 40
+capture_s=80 uv run --no-sync python scripts/workload.py --model bert_base --mode inference --batch 8 --seq 512 --precision fp16 --prefill-logits all --inputs prompt --seconds 30 --mem-gib 40
+capture_s=80 uv run --no-sync python scripts/workload.py --model bert_base --mode inference --batch 8 --seq 64 --precision fp16 --prefill-logits all --inputs prompt --seconds 30 --mem-gib 40
