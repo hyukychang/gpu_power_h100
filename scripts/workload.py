@@ -52,6 +52,7 @@ import sys
 import time
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass
+from pathlib import Path
 
 from catalog import spec
 
@@ -82,6 +83,15 @@ class Setup:
     inputs: str = "random"
     gpu: int = 0
     seed: int = 0
+
+
+def cached_revision(repo: str) -> str | None:
+    """The commit refs/main points at in the HF cache (offline loads leave
+    config._commit_hash empty); download_models.py wrote it."""
+    from huggingface_hub import constants
+
+    ref = Path(constants.HF_HUB_CACHE) / f"models--{repo.replace('/', '--')}" / "refs" / "main"
+    return ref.read_text().strip() if ref.is_file() else None
 
 
 class Runner:
@@ -122,7 +132,9 @@ class Runner:
             m = AutoModelForCausalLM.from_pretrained(self.info["hf"], **kw)
         self.model = m.to(self.dev)
         cfg = m.config.get_text_config()
-        self.revision = getattr(m.config, "_commit_hash", None)
+        self.revision = getattr(m.config, "_commit_hash", None) or cached_revision(
+            self.info["hf"]
+        )
         self.params = sum(p.numel() for p in m.parameters())
         self.max_len = int(
             getattr(cfg, "max_position_embeddings", None)

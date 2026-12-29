@@ -14,6 +14,9 @@ host must be pushed and pulled (`make pull`) before a change takes effect.
 | `fold_trace.py` | capture / anywhere | **present** — folds a trace on the burst period against a control period, `fold.png` |
 | `burst.py` | gpu | **present** — standalone (torch only) on/off GPU load: `--gpus --size --load --lead --on --off --cycles` |
 | `sweep.sh` | capture | **present** — unattended `make sweep`: every manifest line as one captured cell (capture + workload over ssh + plot), waits while others use the GPUs, ends on STOP / lost ssh / 3 failed captures |
+| `check_sweep.py` | local | **present** — after `make sweep-fetch`: per cell, files, scope (samples, overflow, clipping), workload exit, signature found by correlation (clock shift, contrast), capture covers the workload, idle/measured power, step stalls, ms/token, other GPU quiet; standard library only (`python3 scripts/check_sweep.py results/<id>_sweep`) |
+| `ood.py` | local | **present** — strict parameter-OOD evaluation of captured runs: random 2 s windows from the measured region, train on an interior batch x seq rectangle, test outside; QDA (RTX 55 features), Arsenal (raw windows) and their ensemble, for mode (2-way) and joint (8-way) labels; fits cached in `results/ood/_model_cache/` and reused (`--retrain` to refit). Needs `uv sync --extra analysis` |
+| `power_features.py` | local | **present** — the RTX project's 131-feature window engine, copied verbatim so both studies use identical features |
 | `run_session.sh` | capture | **present** — one `make run` session: log start, run the workload on the GPU host over ssh, log end, write `DONE`. Gets `GPU_HOST`, `GPU_DIR`, `WORKLOAD` from the Makefile; no defaults |
 | `dummy_workload.py` | gpu | **present** — sleeps, no GPU use; tests the `make run` plumbing only. `--exit-code` tests failures |
 | `capture.py` | capture | planned — streaming capture that stops on a STOP file, replacing the fixed window |
