@@ -1,0 +1,13 @@
+# Pilot for large_mixed.txt: its heaviest cells (largest logits / memory estimate,
+# and training at the preflight batch limit). Each must exit 0 and finish inside
+# capture_s; see results/<id>_work/workload.log.
+# Run with:  make sweep MANIFEST=manifests/large_pilot.txt
+capture_s=150 uv run --no-sync python scripts/workload.py --model gemma3_1b --mode inference --batch 1024 --seq 64 --precision bf16 --new-tokens 64 --prefill-logits all --inputs prompt --seconds 60 --mem-gib 90
+capture_s=150 uv run --no-sync python scripts/workload.py --model qwen2.5_3b --mode inference --batch 1024 --seq 128 --precision fp16 --new-tokens 64 --prefill-logits all --inputs prompt --seconds 60 --mem-gib 90
+capture_s=150 uv run --no-sync python scripts/workload.py --model gemma3_4b --mode inference --batch 1024 --seq 64 --precision bf16 --new-tokens 64 --prefill-logits all --inputs prompt --seconds 60 --mem-gib 90
+capture_s=150 uv run --no-sync python scripts/workload.py --model phi3.5_mini --mode inference --batch 512 --seq 128 --precision fp16 --new-tokens 64 --prefill-logits all --inputs prompt --seconds 60 --mem-gib 90
+capture_s=115 uv run --no-sync python scripts/workload.py --model bert_base --mode inference --batch 1024 --seq 512 --precision fp16 --prefill-logits all --inputs prompt --seconds 60 --mem-gib 90
+capture_s=115 uv run --no-sync python scripts/workload.py --model gpt2 --mode training --batch 512 --seq 64 --precision fp16 --seconds 60 --mem-gib 90
+capture_s=115 uv run --no-sync python scripts/workload.py --model bert_base --mode training --batch 256 --seq 512 --precision fp16 --seconds 60 --mem-gib 90
+capture_s=115 uv run --no-sync python scripts/workload.py --model gemma3_4b --mode training --batch 32 --seq 64 --precision bf16 --seconds 60 --mem-gib 90
+capture_s=115 uv run --no-sync python scripts/workload.py --model qwen2.5_3b --mode training --batch 64 --seq 64 --precision fp16 --seconds 60 --mem-gib 90
