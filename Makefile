@@ -15,6 +15,11 @@
 #                             run CMD on GPU_HOST while CAPTURE_HOST records;
 #                             copies results/<SESSION>_work/ here
 #
+#   make pair GPU0='--model gpt2 --mode training --batch 8 --seq 256 ...' GPU1=idle
+#                             one cell with a workload on each GPU at once
+#                             (scripts/pair.py; either side may be idle);
+#                             many cells: make sweep MANIFEST=manifests/pair_mixed.txt
+#
 #   make download-list        models in MODELS, their size, free disk (no download)
 #   make download [MODELS=all]   fetch them into HF_HOME on GPU_HOST, detached
 #   make preflight [PREFLIGHT_ARGS='small --modes training']
@@ -71,7 +76,7 @@ SESSION := $(shell date -u +%Y%m%dT%H%M%SZ)
 
 .PHONY: hello mkdir-tmp rm-tmp gpu capture pull sync check auth run start wait status sensor-test work_capture \
 	download-list download download-check preflight preflight-report preflight-fetch gpu-tail gpu-stop \
-	sweep sweep-status sweep-stop sweep-fetch
+	sweep sweep-status sweep-stop sweep-fetch pair
 
 hello:
 	$(SSH) $(GPU_HOST) "cd $(GPU_DIR) && hostname && pwd"
@@ -229,7 +234,10 @@ work_capture:
 	$(SSH) $(GPU_HOST) "cd $(GPU_DIR) && $(GPU_ENV)export PATH=$(dir $(UV)):\$$PATH && echo \$$(date +%s.%N) workload start host=\$$(hostname) && ( $(CMD) ); rc=\$$?; echo \$$(date +%s.%N) workload end exit=\$$rc" 2>&1 | tee $(WORK_DIR)/workload.log
 	@echo "-- CMD done; waiting for the capture to finish"
 	@until $(SSH) $(CAPTURE_HOST) "grep -q '^CSV:' $(CAPTURE_DIR)/$(WORK_DIR)/capture.log"; do sleep 5; done
-	scp -q -o LogLevel=ERROR $(WORK_DIR)/config.txt $(WORK_DIR)/workload.log "$(CAPTURE_HOST):$(CAPTURE_DIR)/$(WORK_DIR)/"
+	@j=$$(sed -n 's/^[0-9.]* pair config //p' $(WORK_DIR)/workload.log | head -n 1); \
+		if [ -n "$$j" ]; then echo "$$j" > $(WORK_DIR)/pair.json; \
+		sed -n 's/^[0-9.]* pair \(gpu[01] .*\)$$/\1/p' $(WORK_DIR)/workload.log >> $(WORK_DIR)/config.txt; fi
+	scp -q -o LogLevel=ERROR $(WORK_DIR)/config.txt $(WORK_DIR)/workload.log $$(ls $(WORK_DIR)/pair.json 2> /dev/null) "$(CAPTURE_HOST):$(CAPTURE_DIR)/$(WORK_DIR)/"
 	$(SSH) $(CAPTURE_HOST) "cd $(CAPTURE_DIR) && cat $(WORK_DIR)/capture.log && $(UV) run --no-sync python scripts/plot_trace.py $(WORK_DIR)"
 	scp -q -o LogLevel=ERROR "$(CAPTURE_HOST):$(CAPTURE_DIR)/$(WORK_DIR)/*" $(WORK_DIR)/
 	@echo "-- done: $(WORK_DIR)"; ls -1 $(WORK_DIR)
@@ -278,15 +286,15 @@ preflight-fetch:
 # The newest download or preflight log, and whether either is still running.
 gpu-tail:
 	@$(SSH) $(GPU_HOST) "cd $(GPU_DIR) && f=\$$(ls -t results/*_download/download.log results/preflight/*.log 2>/dev/null | head -1) && \
-		echo == \$$f && tail -n 30 \$$f; echo == running; pgrep -u \$$(id -u) -af 'scripts/[d]ownload_models.py|scripts/[p]reflight.py|scripts/[w]orkload.py|scripts/[b]urst.py' || echo none"
+		echo == \$$f && tail -n 30 \$$f; echo == running; pgrep -u \$$(id -u) -af 'scripts/[d]ownload_models.py|scripts/[p]reflight.py|scripts/[w]orkload.py|scripts/[p]air.py|scripts/[b]urst.py' || echo none"
 
 # Stop every download, preflight, workload or burst this account runs on
 # GPU_HOST: when another user needs the GPUs, or a run misbehaves. Preflight
 # resumes where it stopped. The [x] in each pattern keeps pkill from matching
 # the very command line that carries it.
 gpu-stop:
-	@$(SSH) $(GPU_HOST) "pkill -u \$$(id -u) -f 'scripts/[d]ownload_models.py|scripts/[p]reflight.py|scripts/[w]orkload.py|scripts/[b]urst.py' && echo stopped || echo 'nothing was running'; \
-		sleep 2; pgrep -u \$$(id -u) -af 'scripts/[d]ownload_models.py|scripts/[p]reflight.py|scripts/[w]orkload.py|scripts/[b]urst.py' || echo 'none left'"
+	@$(SSH) $(GPU_HOST) "pkill -u \$$(id -u) -f 'scripts/[d]ownload_models.py|scripts/[p]reflight.py|scripts/[w]orkload.py|scripts/[p]air.py|scripts/[b]urst.py' && echo stopped || echo 'nothing was running'; \
+		sleep 2; pgrep -u \$$(id -u) -af 'scripts/[d]ownload_models.py|scripts/[p]reflight.py|scripts/[w]orkload.py|scripts/[p]air.py|scripts/[b]urst.py' || echo 'none left'"
 
 # --------------------------------------------------------------------------
 # Unattended sweep: the capture host runs every cell of the manifests itself
@@ -334,3 +342,27 @@ sweep-fetch:
 	mkdir -p results
 	rsync -a --ignore-existing -e "ssh -o LogLevel=ERROR" "$(CAPTURE_HOST):$(patsubst ~/%,%,$(CAPTURE_DIR))/results/" results/
 	@echo "-- results/ now has $$(ls -d results/*_work 2> /dev/null | wc -l | tr -d ' ') work folders"
+
+# --------------------------------------------------------------------------
+# Two workloads at once, one per GPU (the mixed-signal test): the clamp reads
+# both cards, so the trace is their sum. scripts/pair.py starts both, plays the
+# signature with both GPUs idle, and measures PAIR_S seconds with both running.
+#
+#   make pair GPU0='--model gpt2 --mode training --batch 8 --seq 256 --precision fp16 --mem-gib 90' \
+#             GPU1='--model qwen2.5_0.5b --mode inference --batch 64 --seq 128 --precision fp16 \
+#                   --new-tokens 64 --prefill-logits all --inputs prompt --mem-gib 90' [CAPTURE_S=170]
+#   make pair GPU0=idle GPU1='...'          one GPU busy, the other idle
+#
+# GPU0/GPU1 are workload.py arguments without --gpu (and without single
+# quotes). What ran with what is written three ways into the cell's folder:
+# config.txt (gpu0 / gpu1 lines), pair.json (full config and label), and
+# workload.log (both workloads' own logs, nvidia-smi during the measurement).
+# A whole manifest of pair cells: make sweep MANIFEST=manifests/pair_mixed.txt
+# --------------------------------------------------------------------------
+
+PAIR_S ?= 60
+
+pair:
+	@test -n "$(GPU0)" -a -n "$(GPU1)" || { echo "usage: make pair GPU0='<workload.py args>|idle' GPU1='<workload.py args>|idle' [CAPTURE_S=170]"; exit 2; }
+	$(MAKE) work_capture SESSION=$(SESSION) CAPTURE_S=$(CAPTURE_S) \
+		CMD="uv run --no-sync python scripts/pair.py --seconds $(PAIR_S) --gpu0 '$(GPU0)' --gpu1 '$(GPU1)'"

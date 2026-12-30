@@ -52,6 +52,17 @@ SSH="ssh -n -o BatchMode=yes -o LogLevel=ERROR"
 
 say() { echo "$(date -u +%FT%TZ) $*" | tee -a "$LOG"; }
 
+# A scripts/pair.py cell (one workload per GPU at once): what ran on which GPU,
+# next to the trace -- pair.json (the full config and label) and one gpu0/gpu1
+# line each in config.txt.
+pair_record() {
+    local d=$1 j
+    j=$(sed -n 's/^[0-9.]* pair config //p' "$d/workload.log" | head -n 1)
+    [ -n "$j" ] || return 0
+    echo "$j" > "$d/pair.json"
+    sed -n 's/^[0-9.]* pair \(gpu[01] .*\)$/\1/p' "$d/workload.log" >> "$d/config.txt"
+}
+
 # Compute processes on GPU_HOST right now; between cells none of them are ours.
 others_on_gpus() {
     $SSH "$GPU_HOST" "nvidia-smi --query-compute-apps=pid --format=csv,noheader | grep -c ." 2> /dev/null
@@ -102,6 +113,7 @@ echo \$(date +%s.%N) workload start host=\$(hostname) && ( $cmd ); rc=\$?; \
 echo \$(date +%s.%N) workload end exit=\$rc" > "$dir/workload.log" 2>&1
     wait "$cap_pid"
     cap_rc=$?
+    pair_record "$dir"
 
     wrc=$(sed -n 's/.* workload end exit=\([0-9]*\).*/\1/p' "$dir/workload.log" | tail -n 1)
     note=""

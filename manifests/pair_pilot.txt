@@ -1,0 +1,8 @@
+# Pilot for manifests/pair_mixed.txt: 4 cells, about 9 min. Check timing
+# (measure end inside capture_s), both GPUs busy in the 'gpus during' lines,
+# and pair.json / config.txt in each folder before the full sweep.
+# Run with:  make sweep MANIFEST=manifests/pair_pilot.txt
+capture_s=145 uv run --no-sync python scripts/pair.py --seconds 60 --gpu0 '--model llama3.2_1b --mode inference --batch 256 --seq 128 --precision fp16 --mem-gib 90 --new-tokens 64 --prefill-logits all --inputs prompt' --gpu1 '--model qwen2.5_1.5b --mode inference --batch 256 --seq 64 --precision fp16 --mem-gib 90 --new-tokens 64 --prefill-logits all --inputs prompt'
+capture_s=115 uv run --no-sync python scripts/pair.py --seconds 60 --gpu0 '--model qwen2.5_1.5b --mode training --batch 16 --seq 128 --precision fp16 --mem-gib 90' --gpu1 '--model bert_base --mode inference --batch 256 --seq 512 --precision fp16 --mem-gib 90 --prefill-logits all --inputs prompt'
+capture_s=115 uv run --no-sync python scripts/pair.py --seconds 60 --gpu0 'idle' --gpu1 '--model gpt2 --mode training --batch 4 --seq 256 --precision fp16 --mem-gib 90'
+capture_s=115 uv run --no-sync python scripts/pair.py --seconds 60 --gpu0 'idle' --gpu1 'idle'

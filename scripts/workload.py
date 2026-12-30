@@ -484,6 +484,22 @@ def main() -> None:
     p.add_argument(
         "--signature-size", type=int, default=8192, help="bf16 matmul size N"
     )
+    # Hooks for scripts/pair.py, which runs one workload per GPU at once.
+    p.add_argument("--ready-file", help="touch after warm-up (pair.py waits on it)")
+    p.add_argument(
+        "--go-file", help="after warm-up, wait for this file before going on"
+    )
+    p.add_argument(
+        "--until-file",
+        help="measure until this file exists, instead of --seconds/--steps",
+    )
+    p.add_argument(
+        "--max-seconds",
+        type=float,
+        default=900,
+        help="with --go-file/--until-file: give up waiting, or stop measuring, "
+        "after this long (a coordinator that died must not leave the GPU busy)",
+    )
     add_setup_args(p)
     a = p.parse_args()
     prepare_process(a)
@@ -516,6 +532,17 @@ def main() -> None:
     log("phase warmup end")
     torch.cuda.reset_peak_memory_stats(r.dev)
 
+    if a.ready_file:
+        Path(a.ready_file).touch()
+        log("phase ready")
+    if a.go_file:
+        t = time.time()
+        while not os.path.exists(a.go_file):
+            if time.time() - t > a.max_seconds:
+                raise SystemExit(f"no {a.go_file} after {a.max_seconds:g} s")
+            time.sleep(0.005)
+        log("phase go")
+
     if a.signature:
         signature(r, a.signature_size)
     log("phase idle start")
@@ -530,7 +557,10 @@ def main() -> None:
         r.step()
         r.sync()
         ends.append(time.time())
-        if (a.steps and len(ends) >= a.steps) or (
+        if a.until_file:
+            if os.path.exists(a.until_file) or ends[-1] - t0 >= a.max_seconds:
+                break
+        elif (a.steps and len(ends) >= a.steps) or (
             not a.steps and ends[-1] - t0 >= a.seconds
         ):
             break
